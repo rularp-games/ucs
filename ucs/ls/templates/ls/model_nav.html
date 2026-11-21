@@ -1,12 +1,13 @@
 {% extends "ls/model_base.html" %}
-{% block instruction %}Нажмите клетки маяков по порядку, затем точку выхода. Буква — столбец, цифра — строка. Смещение «2 вправо, 3 вниз» считается в клетках от названного маяка.{% if nav_cards %} Карточка созвездия показывает звезду-маяк (в кольце) и трёх её ближайших соседей в том же масштабе, что и поле: найдите этот рисунок среди звёзд и нажмите клетку маяка.{% endif %}{% endblock %}
-{% block style %}
+{% load l10n %}
+{% block instruction %}Нажмите клетки маяков по порядку, затем точку выхода. Буква — столбец, цифра — строка. Смещение «2 вправо, 3 вниз» считается в клетках от названного маяка.{% if nav_cards %} Карточка созвездия показывает звезду-маяк (в кольце) и трёх её ближайших соседей в том же масштабе, что и поле: найдите этот рисунок среди звёзд и нажмите клетку маяка.{% endif %} Повторное касание отмеченной клетки снимает её отметку и все следующие.{% endblock %}
+{% block model_style %}
   .navwrap { max-width: 640px; }
   .map { width: 100%; display: block; background: #070b11; border: 1px solid var(--line); border-radius: 4px; touch-action: manipulation; height: auto; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  .map .cell { fill: transparent; stroke: var(--line); stroke-width: 1; cursor: pointer; }
+  .map .cell { fill: transparent; stroke: var(--line-strong); stroke-width: 1; cursor: pointer; }
   .map .cell:hover { fill: rgba(108,180,230,.12); }
   .map .cell.picked { fill: rgba(108,180,230,.3); stroke: var(--accent); }
-  .map .star { fill: #8fa3bd; opacity: .75; pointer-events: none; }
+  .map .star { fill: #a9bbd3; opacity: .85; pointer-events: none; }
   .map .beacon { fill: none; stroke: #e5cf8f; stroke-width: 2; pointer-events: none; }
   .map .lbl { fill: var(--dim); font: 19px ui-monospace, monospace; pointer-events: none; }
   .map .num { fill: #fff; font: 600 22px ui-monospace, monospace; pointer-events: none; text-anchor: middle; }
@@ -16,25 +17,39 @@
   .cards { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 12px; }
   .ncard { background: #070b11; border: 1px solid var(--accent); border-radius: 4px; position: relative; }
   .ncard svg { display: block; width: 100%; height: auto; }
-  .ncard .star { fill: #8fa3bd; }
+  .ncard .star { fill: #a9bbd3; }
   .ncard .beacon { fill: none; stroke: #e5cf8f; stroke-width: 2; }
   .ncard .no { position: absolute; left: 4px; top: 0; font: 600 12px ui-monospace, monospace; color: var(--accent); }
   .task-line { font-size: 18px; }
   .task-line b { color: var(--accent); font-family: ui-monospace, monospace; }
+  #answer-form button { min-width: 120px; }
   @media (max-width: 600px) {
     .task-line { font-size: 16px; }
-    #answer-form .row, #answer-form { gap: 10px; }
+    .navwrap { margin: 0 -8px; }
+    #answer-form { gap: 10px; }
     #answer-form button { flex: 1 1 40%; }
     #progress { flex: 1 1 100%; text-align: center; }
   }
+  @media (min-width: 900px) and (orientation: landscape) {
+    /* планшет лёжа: задание и кнопки слева, карточки и поле справа. Ширина поля — от высоты экрана;
+       карточки лежат в том же контейнере, что и поле, поэтому масштаб 1:1 сохраняется. */
+    .navlayout { display: grid; grid-template-columns: minmax(260px, 1fr) auto; grid-template-rows: auto 1fr;
+      gap: 0 16px; align-items: start; }
+    .navlayout .navside { grid-column: 1; grid-row: 1; }
+    .navlayout #answer-form { grid-column: 1; grid-row: 2; }
+    .navlayout .navwrap { grid-column: 2; grid-row: 1 / span 2; width: min(640px, calc((100vh - 130px) * 0.74)); max-width: none; }
+  }
 {% endblock %}
 {% block task %}
-{% if not auto %}
+{% if not auto %}{% localize off %}
+<div class="navlayout">
+<div class="navside">
 <div class="panel task-line">
   {% for b in beacon_lines %}Маяк {{ b.number }}: <b>{{ b.text }}</b><br>{% endfor %}
   {% if nav_cards and not short %}Маяки {% for c in nav_cards %}{{ c.number }}{% if not forloop.last %} и {% endif %}{% endfor %} — на карточках созвездий.<br>{% endif %}
   {% if nav_cards and short %}Маяк — на карточке созвездия.<br>{% endif %}
   {{ task.exit_text }}
+</div>
 </div>
 <div class="navwrap">
   {% if nav_cards %}
@@ -66,21 +81,24 @@
     <g id="marks"></g>
   </svg>
 </div>
-<form method="post" id="answer-form" class="row" style="margin-top:14px">
+<form method="post" id="answer-form" class="row" style="margin:14px 0 0">
   {% csrf_token %}
   <input type="hidden" name="answer" id="answer" value="">
+  <button type="button" id="undo">Назад</button>
   <button type="button" id="reset">Сброс</button>
   <button class="primary" id="confirm" disabled>Подтвердить</button>
   <span class="mono dim" id="progress"></span>
 </form>
-{% endif %}
+</div>
+{{ need|json_script:"nav-need" }}{{ cell|json_script:"nav-cell" }}
+{% endlocalize %}{% endif %}
 {% endblock %}
-{% block script %}
+{% block model_script %}
 {% if not auto %}
 <script>
 (function () {
-  var need = {{ need }};
-  var cell = {{ cell }};
+  var need = JSON.parse(document.getElementById('nav-need').textContent);
+  var cell = JSON.parse(document.getElementById('nav-cell').textContent);
   var seq = [];
   var map = document.getElementById('map');
   var marks = document.getElementById('marks');
@@ -105,14 +123,19 @@
     });
     answer.value = seq.join(',');
     confirmBtn.disabled = seq.length !== need;
-    progress.textContent = seq.length + ' / ' + need;
+    document.getElementById('undo').disabled = !seq.length;
+    progress.textContent = 'отмечено ' + seq.length + ' из ' + need;
   }
   map.addEventListener('click', function (e) {
     var label = e.target.dataset && e.target.dataset.cell;
-    if (!label || seq.length >= need || seq.indexOf(label) >= 0) return;
+    if (!label) return;
+    var i = seq.indexOf(label);
+    if (i >= 0) { seq = seq.slice(0, i); redraw(); return; }
+    if (seq.length >= need) return;
     seq.push(label);
     redraw();
   });
+  document.getElementById('undo').addEventListener('click', function () { seq.pop(); redraw(); });
   document.getElementById('reset').addEventListener('click', function () { seq = []; redraw(); });
   redraw();
 })();

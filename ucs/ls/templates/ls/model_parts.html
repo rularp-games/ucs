@@ -1,13 +1,14 @@
 {% extends "ls/model_base.html" %}
+{% load l10n %}
 {% block instruction %}Выполните чек-лист. Остальные положения не менять. Пункт с названием функции раскрывается по справочнику функций.{% if task.marks %} Если тумблера из пункта на панели нет, отметьте пункт «Нет на панели».{% endif %}{% endblock %}
-{% block style %}
+{% block model_style %}
   .checkpanel { position: sticky; top: 0; z-index: 5; box-shadow: 0 6px 12px rgba(0,0,0,.45); }
   .checklist { list-style: none; margin: 0; padding: 0; counter-reset: item; }
   .checklist li { counter-increment: item; display: flex; align-items: center; gap: 10px; padding: 3px 0; font-size: 17px; }
   .checklist li::before { content: counter(item) '.'; font: 14px ui-monospace, monospace; color: var(--dim); min-width: 1.6em; }
   .checklist li .text { flex: 1; min-width: 0; }
   .checklist li.missing .text { text-decoration: line-through; color: var(--dim); }
-  .mark { white-space: nowrap; font-size: 12px; padding: 4px 8px; }
+  .mark { white-space: nowrap; font-size: 13px; padding: 4px 8px; min-height: var(--touch); }
   .mark[aria-pressed="true"] { border-color: #b39a58; color: #e5cf8f; background: #2a2412; }
   .funcs { font-size: 14px; margin: 0; padding-left: 18px; }
   .switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 10px; }
@@ -27,7 +28,7 @@
   @media (max-width: 600px) {
     /* две колонки: чек-лист закреплён сверху, тумблеры помещаются под ним */
     .checkpanel { padding: 8px 10px; }
-    .switches { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+    .switches { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
     .sw { padding: 8px 10px; gap: 8px; }
     .sw .track { width: 46px; height: 26px; border-radius: 13px; }
     .sw .track::after { width: 20px; height: 20px; }
@@ -39,7 +40,7 @@
     #answer-form button { flex: 1 1 100%; }
   }
 {% endblock %}
-{% block task %}
+{% block task %}{% localize off %}
 {% if not auto %}
 <div class="panel checkpanel">
   <div class="mono dim" style="margin-bottom:6px">Чек-лист</div>
@@ -72,8 +73,8 @@
   <button class="primary" id="confirm">Подтвердить</button>
 </form>
 {% endif %}
-{% endblock %}
-{% block script %}
+{% endlocalize %}{% endblock %}
+{% block model_script %}{% localize off %}
 {% if not auto %}
 <script>
 (function () {
@@ -129,4 +130,4 @@
 })();
 </script>
 {% endif %}
-{% endblock %}
+{% endlocalize %}{% endblock %}

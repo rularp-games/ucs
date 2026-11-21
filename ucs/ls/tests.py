@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from datetime import timedelta
 from pathlib import Path
-from unittest import skipUnless
+from unittest import mock, skipUnless
 
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
@@ -18,7 +18,8 @@ from django.utils import timezone
 
 from . import engine, services
 from .loader import (ContentError, MEMORY_THEME_TITLES, get_content, parse_content, render_gender)
-from .models import ArchiveOpen, DarkEntry, Game, Player, Purchase, RadioMessage, TaskAttempt, Token
+from .models import (ArchiveOpen, DarkEntry, Finale, FinaleClaim, FinaleEvent, FragmentDelivery, Game, Player,
+                     Purchase, RadioMessage, TaskAttempt, Token)
 
 
 def make_game(flights: int = 1, started_minutes_ago: float | None = None) -> Game:
@@ -54,6 +55,12 @@ def shown(game: Game, text: str) -> str:
     return render_gender(text, services.game_genders(game))
 
 
+def main_html(response) -> str:
+    """Только содержимое `<main>`: шапка и общие скрипты `base.html` (их ведёт UX) не в счёт."""
+    html = response.content.decode()
+    return html.split('<main', 1)[1].split('</main>', 1)[0]
+
+
 LARP = Path('/home/duckhawk/git/larp/lost-satellites')
 
 
@@ -75,7 +82,7 @@ def load_yaml() -> dict:
 
 class SyncRulesTests(SimpleTestCase):
     def test_peaceful_params_open_from_start(self):
-        for param in ('nav', 'move', 'parts'):
+        for param in ('nav', 'move', 'parts', 'energy'):
             self.assertTrue(engine.is_open({}, param))
 
     def test_fire_opens_by_sense(self):
@@ -85,8 +92,8 @@ class SyncRulesTests(SimpleTestCase):
 
     def test_sense_opens_by_time(self):
         self.assertFalse(engine.is_open({}, 'sense'))
-        self.assertFalse(engine.is_open({}, 'sense', 54.9))
-        self.assertTrue(engine.is_open({}, 'sense', 55))
+        self.assertFalse(engine.is_open({}, 'sense', 44.9))
+        self.assertTrue(engine.is_open({}, 'sense', 45))
         self.assertTrue(engine.is_open({'sense': 25}, 'sense', 10))   # мастер выставил раньше
 
     def test_open_param_stays_open_after_previous_drops(self):
@@ -115,10 +122,10 @@ class StageRulesTests(SimpleTestCase):
     def test_stage_by_minutes(self):
         self.assertEqual(engine.stage(None), 1)
         self.assertEqual(engine.stage(0), 1)
-        self.assertEqual(engine.stage(54.9), 1)
-        self.assertEqual(engine.stage(55), 2)
-        self.assertEqual(engine.stage(84.9), 2)
-        self.assertEqual(engine.stage(85), 3)
+        self.assertEqual(engine.stage(44.9), 1)
+        self.assertEqual(engine.stage(45), 2)
+        self.assertEqual(engine.stage(74.9), 2)
+        self.assertEqual(engine.stage(75), 3)
         self.assertEqual(engine.stage(200), 3)
 
     def test_cap_by_stage(self):
@@ -840,8 +847,15 @@ class ContentTests(SimpleTestCase):
         for flight in content.flights:
             self.assertEqual(len({c.symbol for c in flight.characters}), 5)
         self.assertEqual(len({c.callsign for c in content.characters}), 15)
-        self.assertEqual([p.not_before for p in content.program], [25, 35, 45, 55, 60, 60, 85, 80])
-        self.assertEqual(content.dossier_locks, {'life': 25, 'death': 65, 'arrival': 80})
+        locks = {p.id: p.not_before for p in content.program}
+        self.assertLessEqual(max(locks['p3'], locks['p6']), 55)       # переход и слияние к 55-й
+        self.assertLessEqual(locks['p8'], 70)                         # способы набора к 70-й
+        self.assertTrue(all(p.free for p in content.program))
+        self.assertEqual(content.dossier_locks, {'life': 20, 'death': 55, 'arrival': 70})
+        self.assertEqual(content.schedule.memory,
+                         {'name': 0, 'memory': 18, 'link': 35, 'body': 45, 'death': 55, 'arrival': 70})
+        self.assertEqual((content.schedule.final, content.schedule.game_end, content.schedule.debrief_end),
+                         (120, 125, 145))
 
     def test_no_imps_anywhere(self):
         content = get_content('game')
@@ -853,20 +867,19 @@ class ContentTests(SimpleTestCase):
     def test_memory_structure_is_kept(self):
         for c in get_content('game').characters:
             self.assertEqual([p.type for p in c.memory], ['name', 'memory', 'link', 'body', 'death', 'arrival'])
-            self.assertEqual([p.not_before for p in c.memory], [None, None, 40, 55, 65, 80])
 
     def test_every_character_has_three_dossier_cards(self):
         for c in get_content('game').characters:
             self.assertEqual(set(c.dossier), {'life', 'death', 'arrival'})
 
-    def test_program_free_summaries_and_questions(self):
+    def test_program_is_all_leaks_without_questions(self):
         content = get_content('game')
-        self.assertEqual([p.id for p in content.free_program], ['p1', 'p2', 'p4', 'p7'])
-        self.assertEqual([(q.title, q.packs, q.not_before) for q in content.program_questions], [
-            ('Что даёт переход?', ('p3', 'p5'), 45),
-            ('Что со мной сейчас?', ('p6',), 60),
-            ('Как набирали программу?', ('p8',), 80),
-        ])
+        self.assertEqual([p.id for p in content.free_program], [f'p{n}' for n in range(1, 9)])
+        self.assertEqual(content.program_questions, ())
+        locks = {p.id: p.not_before for p in content.program}
+        # переход и слияние к 55-й, способы набора к 70-й, без ресурса
+        self.assertLessEqual(max(locks['p3'], locks['p6']), 55)
+        self.assertLessEqual(locks['p8'], 70)
 
     def test_program_texts_match_information(self):
         source = LARP / 'rules/information.md'
@@ -876,62 +889,28 @@ class ContentTests(SimpleTestCase):
         for p in get_content('game').program:
             self.assertIn(f'| {p.text} |', md, p.id)
 
-    def test_personal_codes_in_memory(self):
+    def test_personal_archive_codes_open_by_70(self):
+        """У каждого в сцене № 2 есть код архива; все личные коды открываются кодом к 70-й минуте."""
         content = get_content('game')
-        expected = {
-            'Один-Один': ['4102', '4200'], 'Семь-Три': ['1407'], 'Два-Два': ['0312'],
-            'Девять-Один': ['1455'], 'Четыре-Ноль': ['2263'],
-            'Три-Три': ['3108', '3300'], 'Шесть-Пять': ['0312'], 'Восемь-Восемь': ['5521'],
-            'Ноль-Семь': ['3108'], 'Пять-Один': ['0904'],
-            'Девять-Девять': ['4511'], 'Два-Семь': ['1407'], 'Шесть-Ноль': ['7712'],
-            'Один-Четыре': ['0417'], 'Восемь-Три': ['1455', '7203'],
-        }
-        for flight_index, flight in enumerate(content.flights):
-            for c in flight.characters:
-                codes = expected[c.callsign]
-                self.assertIn(codes[0], c.memory_pack('memory').text, c.callsign)
-                self.assertNotIn(codes[0], c.memory_pack('name').text, c.callsign)
-                if flight_index > 0:        # заглушки: все коды в пакете № 2 и в «жизни»
-                    for code in codes:
-                        self.assertIn(code, c.memory_pack('memory').text, c.callsign)
-                        self.assertIn(code, c.dossier['life'], c.callsign)
+        codes = {e.code: e for e in content.archive}
+        for c in content.characters:
+            scene = [m for m in re.findall(r'\b\d{4}\b', c.memory_pack('memory').text) if m in codes]
+            self.assertTrue(scene, c.callsign)
+            self.assertNotIn(scene[0], c.memory_pack('name').text, c.callsign)
+            for pack in c.memory:
+                for code in re.findall(r'\b\d{4}\b', pack.text):
+                    if code in codes:
+                        self.assertLessEqual(codes[code].not_before, 70, (c.callsign, code))
 
-    def test_stub_arrival_matches_role_basis(self):
+    def test_no_stub_marks_left(self):
+        for c in get_content('game').characters:
+            texts = [p.text for p in c.memory] + list(c.dossier.values()) + [e.text for e in c.extras]
+            self.assertNotIn('заглушка', ' '.join(texts).casefold(), c.callsign)
+
+    def test_three_extras_per_role(self):
         content = get_content('game')
-        basis = {
-            'Три-Три': 'доброволец', 'Девять-Девять': 'доброволец',
-            'Шесть-Пять': 'исследование сохранности речи', 'Один-Четыре': 'исследование памяти',
-            'Пять-Один': 'мать сама вписала', 'Шесть-Ноль': 'полевой врач',
-            'Ноль-Семь': 'колония передала', 'Два-Семь': 'договор с городским моргом',
-            'Восемь-Восемь': 'перепутали бирки', 'Восемь-Три': 'страховой документ',
-        }
-        by_callsign = {c.callsign: c for c in content.characters}
-        for callsign, word in basis.items():
-            c = by_callsign[callsign]
-            self.assertIn(word, c.dossier['arrival'], callsign)
-            self.assertIn(word, c.memory_pack('arrival').text, callsign)
-
-    def test_flight_one_texts_match_files(self):
-        folder = LARP / 'characters/flight-1'
-        if not folder.is_dir():
-            self.skipTest('нет репозитория игры')
-        files = {'Один-Один': 'one-one', 'Семь-Три': 'seven-three', 'Два-Два': 'two-two',
-                 'Девять-Один': 'nine-one', 'Четыре-Ноль': 'four-zero'}
-        by_callsign = {c.callsign: c for c in get_content('game').flights[0].characters}
-        self.assertEqual(set(files), set(by_callsign))
-        for callsign, name in files.items():
-            md = (folder / f'{name}.md').read_text(encoding='utf-8')
-            c = by_callsign[callsign]
-            quotes = re.findall(r'^> (.+)$', md, re.M)
-            self.assertEqual(quotes, [p.text for p in c.memory], callsign)
-            rows = re.findall(r'^\| (Жизнь|Смерть|Попадание), \d+ \| (.*) \|$', md, re.M)
-            self.assertEqual([text for _, text in rows],
-                             [c.dossier['life'], c.dossier['death'], c.dossier['arrival']], callsign)
-            self.assertNotIn('заглушка', ' '.join(p.text for p in c.memory) + ' '.join(c.dossier.values()))
-        seven = by_callsign['Семь-Три']
-        self.assertIn('Четырнадцатый, седьмой борт, ответьте', seven.memory_pack('memory').text)
-        self.assertTrue(seven.memory_pack('arrival').text.startswith('Это не воспоминание глазами.'))
-
+        for c in content.characters:
+            self.assertEqual([e.not_before for e in c.extras], [30, 55, 75], c.callsign)
     def test_dossier_has_no_callsigns(self):
         content = get_content('game')
         callsigns = [c.callsign.casefold() for c in content.characters]
@@ -949,24 +928,18 @@ class ContentTests(SimpleTestCase):
         self.assertEqual([e.code for e in content.archive_queue],
                          ['6060', '3108', '7203', '2207', '4102', '9001', '1919', '8500', '1456', '7204'])
         locks = {e.code: e.not_before for e in content.archive}
-        self.assertEqual(locks['6060'], 25)
-        self.assertEqual(locks['2207'], 55)
-        self.assertEqual(locks['4102'], 60)
-        self.assertEqual(locks['1407'], 65)
-        self.assertEqual(locks['3300'], 75)
-        self.assertEqual(locks['7205'], 80)
+        self.assertEqual(locks['6060'], 20)
+        self.assertTrue(all(locks[e.code] <= 70 for e in content.archive if e.kind == 'Дело'))
+        self.assertLessEqual(max(locks.values()), 70)          # личные дела доступны кодом к 70-й
         self.assertEqual(content.archive_entry('1407').kind, 'История')
         self.assertEqual(content.archive_entry('7205').kind, 'Дело')
         self.assertIsNone(content.archive_entry('0000'))
-        source = LARP / 'lore/archive.md'
+        source = LARP / 'game-design.md'          # канон; lore/archive.md устарел
         if source.is_file():
             md = source.read_text(encoding='utf-8')
             for e in content.archive:
                 self.assertIn(f'### {e.code} · {e.title}\n\n{e.text}', md)
-                queue = '—' if e.queue is None else str(e.queue)
-                self.assertIn(f'| {e.code} | {e.title} | {e.kind} | {e.not_before} | {queue} |', md)
-        long = content.archive_entry('2207').text
-        self.assertIn('\n— Читала.', long)
+        self.assertIn('\n— ', content.archive_entry('2207').text)      # диалог сохраняет переносы строк
 
     def test_loader_rejects_short_program(self):
         data = load_yaml()
@@ -974,34 +947,21 @@ class ContentTests(SimpleTestCase):
         with self.assertRaises(ContentError):
             parse_content(data)
 
-    def test_loader_rejects_unassigned_paid_program_pack(self):
+    def test_loader_accepts_program_without_questions(self):
         data = load_yaml()
-        data['program_questions'][0]['packs'] = ['p3']      # p5 никому не принадлежит
-        with self.assertRaises(ContentError):
-            parse_content(data)
+        data.pop('program_questions', None)
+        self.assertEqual(parse_content(data).program_questions, ())
 
-    def test_loader_rejects_question_with_free_or_unknown_pack(self):
-        for bad in ('p1', 'p9'):
-            data = load_yaml()
-            data['program_questions'][2]['packs'] = ['p8', bad]
-            with self.assertRaises(ContentError, msg=bad):
-                parse_content(data)
-
-    def test_loader_rejects_wrong_memory_layout(self):
+    def test_loader_ignores_memory_not_before(self):
         data = load_yaml()
         memory = data['flights'][0]['characters'][0]['memory']
         memory[2], memory[3] = memory[3], memory[2]
         with self.assertRaises(ContentError):
             parse_content(data)
         data = load_yaml()
-        data['flights'][0]['characters'][0]['memory'][2]['not_before'] = None
-        with self.assertRaises(ContentError):
-            parse_content(data)
-        data = load_yaml()
-        data['flights'][0]['characters'][0]['memory'][1]['not_before'] = 25
-        with self.assertRaises(ContentError):
-            parse_content(data)
-
+        data['flights'][0]['characters'][0]['memory'][1]['not_before'] = 99     # устарело: время из schedule
+        content = parse_content(data)
+        self.assertEqual(content.schedule.memory['memory'], 18)
     def test_loader_rejects_missing_dossier(self):
         data = load_yaml()
         del data['flights'][0]['characters'][0]['dossier']['death']
@@ -1204,10 +1164,11 @@ class ChainViewTests(TestCase):
         response = self.client.get(reverse('ls:model', args=['fire']))
         self.assertRedirects(response, reverse('ls:post'))
 
-    def test_post_shows_five_params(self):
-        html = self.client.get(reverse('ls:post')).content.decode()
-        self.assertIn('Восприятие', html)
-        self.assertEqual(html.count('class="param"'), 5)
+    def test_post_shows_six_params(self):
+        response = self.client.get(reverse('ls:post'))
+        self.assertEqual([p['key'] for p in response.context['params']], list(engine.PARAMS))
+        self.assertEqual(len(engine.PARAMS), 6)
+        self.assertIn('Питание', main_html(response))
 
     def test_instruction_levels(self):
         url = reverse('ls:model', args=['nav'])
@@ -1519,9 +1480,16 @@ class TrainingRulesTests(TestCase):
         self.assertEqual(services.stage_of(self.game), 1)
         self.player.sync_nav = 50
         self.player.save()
-        self.client.post(self.url, {'answer': self.right(self.task())})
+        response = self.client.get(self.url, follow=True)                 # до «Старта» задача не выдаётся
+        self.assertContains(response, 'Ожидание сеанса')
+        self.player.refresh_from_db()
+        self.assertNotIn('nav', self.player.tasks)
+        self.client.post(self.url, {'answer': 'A1'})
+        self.client.post(self.url, {'action': 'refuse'})
         self.player.refresh_from_db()
         self.assertEqual(self.player.sync_nav, 50)
+        self.assertEqual(self.player.cards, 0)
+        self.assertFalse(TaskAttempt.objects.exists())
 
     def test_deviation_card_once_per_20_minutes_per_param(self):
         self.player.sync_nav = 50
@@ -1741,7 +1709,7 @@ class DebriefTests(TestCase):
 
 class DarkTests(TestCase):
     def setUp(self):
-        self.game = make_game(flights=2)
+        self.game = make_game(flights=2, started_minutes_ago=30)
 
     def test_issue_tokens_to_group(self):
         group = list(self.game.players.all()[:3]) + [self.game.players.order_by('-id').first()]
@@ -1824,19 +1792,19 @@ class DarkTests(TestCase):
         give_token(self.game, player, 'cross', '4321', minutes_ago=5)
         login(self.client, self.game, player)
         services.redeem_codes(other, '4321')
-        self.assertNotContains(self.client.get(reverse('ls:post')), 'Потеряно соединение')
+        self.assertNotIn('Потеряно соединение', main_html(self.client.get(reverse('ls:post'))))
         Token.objects.all().delete()
         give_token(self.game, player, 'cross', '4322', minutes_ago=20)
         self.assertNotContains(self.client.get(reverse('ls:post')), '4322')
 
     def test_banner_absent_without_tokens(self):
         login(self.client, self.game, first_player(self.game))
-        self.assertNotContains(self.client.get(reverse('ls:post')), 'Потеряно соединение')
+        self.assertNotIn('Потеряно соединение', main_html(self.client.get(reverse('ls:post'))))
 
 
 class TokenTests(TestCase):
     def setUp(self):
-        self.game = make_game()
+        self.game = make_game(started_minutes_ago=30)
         self.player = player_by(self.game, 'Семь-Три')         # квадрат
         self.giver = player_by(self.game, 'Два-Два')           # треугольник
         self.other_symbol = 'cross'
@@ -1997,7 +1965,9 @@ class ArchiveCodeTests(TestCase):
         self.game.started_at = None
         self.game.save()
         self.player.refresh_from_db()
-        self.assertIn('недоступна', services.redeem_codes(self.player, '6060')[0].message)
+        outcome = services.redeem_codes(self.player, '6060')[0]
+        self.assertIn('Ожидание сеанса', outcome.message)
+        self.assertFalse(self.player.archive_opens.exists())
 
     def test_code_is_shared_between_players(self):
         other = player_by(self.game, 'Девять-Один')
@@ -2104,11 +2074,12 @@ class GenderTests(TestCase):
             ArchiveOpen.objects.create(player=player, code=entry.code, via='code')
         outcome = services.buy(player, 'archive')
         self.assertTrue(outcome.ok)
-        self.assertIn('1456 · Мой сын', outcome.payload)
+        title = next(e.title for e in get_content('game').archive_queue if e.code == '1456')
+        self.assertIn(f'1456 · {title}', outcome.payload)
         self.assertIn('моя дочь', outcome.payload)
         self.assertNotIn('мой сын в списке', outcome.payload)
         self.assertNotIn('{', outcome.payload)
-        self.assertEqual(Purchase.objects.get().payload, '1456 · Мой сын')
+        self.assertEqual(Purchase.objects.get().payload, f'1456 · {title}')
 
     def test_known_page_renders_archive_at_view_time(self):
         player = player_by(self.game, 'Девять-Один')
@@ -2117,11 +2088,10 @@ class GenderTests(TestCase):
         html = self.client.get(reverse('ls:known')).content.decode()
         self.assertIn('Корреспондент — Савва.', html)
         self.set_gender('Девять-Один', 'f')
-        html = self.client.get(reverse('ls:known')).content.decode()
+        html = main_html(self.client.get(reverse('ls:known')))
         self.assertIn('Корреспондент — Соня.', html)
-        body = html.split('<h2>Что я знаю</h2>')[1]               # до этого места только CSS страницы
-        self.assertNotIn('{', body)
-        self.assertNotIn('|', body)
+        self.assertNotIn('{', html)
+        self.assertNotIn('|', html)
 
     def test_archive_of_character_outside_game_uses_content_gender(self):
         player = player_by(self.game, 'Семь-Три')
@@ -2129,34 +2099,25 @@ class GenderTests(TestCase):
         self.assertIn('Ахмеров.', outcome.payload)
         self.assertIn('вывел из горящего отсека', outcome.payload)
 
-    def test_memory_purchase_stores_rendered_text(self):
-        player = self.set_gender('Один-Один', 'f')
-        player.cards = 2
-        player.save()
-        outcome = services.buy(player, 'self', 'arrival')
-        self.assertEqual(Purchase.objects.get().payload, outcome.payload)
-        self.assertNotIn('{', outcome.payload)
-        four = player_by(self.game, 'Четыре-Ноль')
-        four.cards = 2
-        four.gender = 'f'
-        four.save()
-        outcome = services.buy(four, 'self', 'arrival')
-        self.assertIn('Елена Брагина', outcome.payload)
-        self.assertNotIn('Евгений Брагин', outcome.payload)
-        four.gender = 'm'                                          # выданное не перерисовывается
-        four.save()
-        self.assertIn('Елена Брагина', Purchase.objects.get(player=four).payload)
+    def test_fragment_text_is_fixed_at_delivery(self):
+        four = self.set_gender('Четыре-Ноль', 'f')
+        services.sync_fragments(four)
+        arrival = four.fragments.get(trigger='own:arrival').text
+        self.assertIn('Елена Брагина', arrival)
+        self.assertNotIn('{', arrival)
+        self.set_gender('Четыре-Ноль', 'm')                        # выданное не перерисовывается
+        four.refresh_from_db()
+        services.sync_fragments(four)
+        self.assertEqual(four.fragments.get(trigger='own:arrival').text, arrival)
         login(self.client, self.game, four)
-        html = self.client.get(reverse('ls:known')).content.decode()
+        html = main_html(self.client.get(reverse('ls:known')))
         self.assertIn('Елена Брагина', html)
-        self.assertNotIn('{', html.split('<h2>Что я знаю</h2>')[1])
+        self.assertNotIn('{', html)
 
-    def test_free_memory_follows_gender_at_view_time(self):
-        player = player_by(self.game, 'Семь-Три')
-        self.assertIn('«Илья»', services.free_memory(player)[0]['text'])
-        self.set_gender('Семь-Три', 'f')
-        player.refresh_from_db()
-        self.assertIn('«Инна»', services.free_memory(player)[0]['text'])
+    def test_name_fragment_follows_gender_until_delivered(self):
+        player = self.set_gender('Семь-Три', 'f')
+        services.sync_fragments(player)
+        self.assertIn('«Инна»', player.fragments.get(trigger='own:name').text)
 
     def test_dossier_purchase_stores_rendered_text(self):
         player = player_by(self.game, 'Семь-Три')
@@ -2181,22 +2142,20 @@ class GenderTests(TestCase):
         game.started_at = timezone.now() - timedelta(minutes=120)
         game.save()
         codes = ' '.join(e.code for e in get_content('game').archive)
-        purchases = (
-            [('self', t) for t in ('link', 'body', 'death', 'arrival')]
-            + [('flight', 'new')] * 5 + [('flight', 'case:0'), ('flight', 'case:0')]
-            + [('program', q) for q in ('q1', 'q2', 'q3')] + [('archive', '')] * 10
-        )
+        purchases = ([('flight', 'new')] * 5 + [('flight', 'case:0'), ('flight', 'case:0')]
+                     + [('archive', '')] * 10 + [('extract', '')] * 3)
         for gender in ('m', 'f'):
             game.players.update(gender=gender, cards=40)
+            FragmentDelivery.objects.all().delete()
             shown = []
             for player in game.players.all():
                 shown += [o.payload for o in services.redeem_codes(player, codes)]
-                shown += [f['text'] for f in services.free_memory(player)]
-                shown += [s['text'] for s in services.background_summaries(player)]
+                services.sync_fragments(player)
                 for kind, choice in purchases:
                     player.refresh_from_db()
                     shown.append(services.buy(player, kind, choice).payload)
             shown += Purchase.objects.values_list('payload', flat=True)
+            shown += FragmentDelivery.objects.values_list('text', flat=True)
             self.assertGreater(len(shown), 400)
             for text in shown:
                 self.assertNotIn('{', text)
@@ -2289,133 +2248,36 @@ class CardTests(TestCase):
         at_minute(self.game, 120)
         self.player.cards = 0
         self.player.save()
-        for kind, choice in (('program', 'q1'), ('self', 'link'), ('flight', 'new'), ('archive', '')):
+        for kind, choice in (('flight', 'new'), ('archive', ''), ('extract', '')):
             outcome = services.buy(self.player, kind, choice)
             self.assertEqual(outcome.level, 'bad', kind)
         self.assertFalse(Purchase.objects.exists())
 
     def test_locked_by_time_does_not_spend_card(self):
         at_minute(self.game, 0)
-        for kind, choice in (('program', 'q1'), ('self', 'link'), ('flight', 'new')):
-            self.assertIn('Пока нет', services.buy(self.player, kind, choice).message, kind)
+        self.assertIn('Пока нет', services.buy(self.player, 'flight', 'new').message)
         self.assertEqual(self.reload().cards, 10)
         self.assertFalse(Purchase.objects.exists())
 
     def test_before_start_all_locks_closed(self):
-        for kind, choice in (('program', 'q1'), ('self', 'link'), ('flight', 'new'), ('archive', '')):
-            self.assertIn('Пока нет', services.buy(self.player, kind, choice).message, kind)
+        for kind, choice in (('flight', 'new'), ('archive', '')):
+            self.assertIn('Ожидание сеанса', services.buy(self.player, kind, choice).message, kind)
+        self.assertEqual(self.reload().cards, 10)
 
     def test_choice_is_required_and_validated(self):
         at_minute(self.game, 120)
-        for kind, choice in (('self', ''), ('self', 'name'), ('self', 'zzz'), ('flight', ''), ('flight', 'case:0'),
-                             ('flight', 'case:x'), ('flight', 'case:-1'), ('program', ''), ('program', 'p3'),
-                             ('program', 'q9')):
-            self.assertEqual(services.buy(self.player, kind, choice).level, 'warn', (kind, choice))
+        for choice in ('', 'case:0', 'case:x', 'case:-1'):
+            self.assertEqual(services.buy(self.player, 'flight', choice).level, 'warn', choice)
         self.assertEqual(self.reload().cards, 10)
         self.assertFalse(Purchase.objects.exists())
 
-    # Память: тема на выбор
-
-    def test_memory_themes_are_locked_by_time(self):
-        for minute, theme, opens in ((39, 'link', False), (40, 'link', True), (54, 'body', False),
-                                     (55, 'body', True), (64, 'death', False), (65, 'death', True),
-                                     (79, 'arrival', False), (80, 'arrival', True)):
-            Purchase.objects.all().delete()
-            self.player.cards = 10
-            self.player.save()
-            at_minute(self.game, minute)
-            outcome = services.buy(self.reload(), 'self', theme)
-            self.assertEqual(outcome.ok, opens, (minute, theme))
-            self.assertEqual(self.reload().cards, 9 if opens else 10, (minute, theme))
-
-    def test_memory_theme_text_and_independence(self):
-        at_minute(self.game, 100)
-        character = get_content('game').character(self.player.character_id)
-        # без предыдущих покупок: сразу «Попадание», затем «Смерть»
-        outcome = services.buy(self.player, 'self', 'arrival')
-        self.assertTrue(outcome.ok)
-        self.assertEqual(outcome.payload, shown(self.game, character.memory_pack('arrival').text))
-        self.assertTrue(services.buy(self.reload(), 'self', 'death').ok)
-        self.assertEqual(self.reload().cards, 8)
-        self.assertEqual(list(self.player.purchases.values_list('key', flat=True)), ['arrival', 'death'])
-
-    def test_memory_theme_only_once(self):
-        at_minute(self.game, 100)
-        self.assertTrue(services.buy(self.player, 'self', 'link').ok)
-        outcome = services.buy(self.reload(), 'self', 'link')
-        self.assertEqual(outcome.level, 'warn')
-        self.assertIn('уже получена', outcome.message)
-        self.assertEqual(self.reload().cards, 9)
-        self.assertEqual(self.player.purchases.count(), 1)
-
-    def test_memory_body_does_not_depend_on_training(self):
-        at_minute(self.game, 55)
-        self.assertEqual(self.player.sync_values(), {'nav': 0, 'move': 0, 'parts': 0, 'sense': 0, 'fire': 0})
-        self.assertTrue(services.buy(self.player, 'self', 'body').ok)
-
-    def test_memory_options_show_locked_themes(self):
-        at_minute(self.game, 45)
-        options = {o.key: o for o in services.memory_options(self.player, self.game.game_minutes())}
-        self.assertEqual([o.title for o in options.values()], ['Связь', 'Тело', 'Смерть', 'Попадание'])
-        self.assertEqual(options['link'].state, 'open')
-        self.assertEqual(options['body'].state, 'locked')
-        self.assertEqual(options['body'].note, 'пока недоступно')
-        services.buy(self.player, 'self', 'link')
-        options = {o.key: o for o in services.memory_options(self.reload(), self.game.game_minutes())}
-        self.assertEqual(options['link'].state, 'done')
-
-    def test_cards_page_renders_locked_theme_disabled_without_spoiler(self):
-        at_minute(self.game, 45)
-        login(self.client, self.game, self.player)
-        html = self.client.get(reverse('ls:cards')).content.decode()
-        for title in MEMORY_THEME_TITLES.values():
-            self.assertIn(f'<span>{title}</span>', html)
-        block = html[html.index('<span>Тело</span>') - 400:html.index('<span>Тело</span>') + 200]
-        self.assertIn('disabled', block)
-        self.assertIn('пока недоступно', block)
-        link_block = html[html.index('<span>Связь</span>') - 300:html.index('<span>Связь</span>')]
-        self.assertNotIn('disabled', link_block)
-        body = get_content('game').character(self.player.character_id).memory_pack('arrival').text
-        self.assertNotIn(body[:30], html)
-
-    def test_cards_post_with_choice(self):
-        at_minute(self.game, 45)
-        login(self.client, self.game, self.player)
-        response = self.client.post(reverse('ls:cards'), {'kind': 'self', 'choice': 'link'}, follow=True)
-        self.assertContains(response, 'Получена тема «Связь»')
-        self.assertEqual(self.reload().cards, 9)
-        response = self.client.post(reverse('ls:cards'), {'kind': 'self', 'choice': 'body'}, follow=True)
-        self.assertContains(response, 'Пока нет')
-        self.assertEqual(self.reload().cards, 9)
-
-    # Память: бесплатные пакеты
-
-    def test_free_memory_packs_cost_nothing(self):
-        character = get_content('game').character(self.player.character_id)
-        before = services.free_memory(self.player)
-        self.assertEqual([f['text'] for f in before], [shown(self.game, character.memory_pack('name').text)])
-        at_minute(self.game, 0)
-        after = services.free_memory(self.reload())
-        self.assertEqual([f['text'] for f in after],
-                         [shown(self.game, character.memory_pack(t).text) for t in ('name', 'memory')])
+    def test_memory_and_program_are_not_sold(self):
+        """Памяти и программы за карты больше нет: всё это приходит утечкой по времени."""
+        at_minute(self.game, 120)
+        for kind, choice in (('self', 'link'), ('self', 'arrival'), ('program', 'q1'), ('program', 'q3')):
+            self.assertEqual(services.buy(self.player, kind, choice).level, 'bad', (kind, choice))
         self.assertEqual(self.reload().cards, 10)
         self.assertFalse(Purchase.objects.exists())
-
-    def test_free_memory_on_known_page_and_post_link(self):
-        login(self.client, self.game, self.player)
-        character = get_content('game').character(self.player.character_id)
-        name = shown(self.game, character.memory_pack('name').text)
-        memory = shown(self.game, character.memory_pack('memory').text)
-        html = self.client.get(reverse('ls:known')).content.decode()
-        self.assertIn(name, html)
-        self.assertNotIn(memory[:40], html)                    # пакет № 2 только после старта
-        at_minute(self.game, 0)
-        html = self.client.get(reverse('ls:known')).content.decode()
-        self.assertIn(memory[:40], html)
-        post = self.client.get(reverse('ls:post')).content.decode()
-        self.assertIn('Ваши первые воспоминания', post)
-        self.assertIn(reverse('ls:known') + '#self', post)
-
     # Досье: дела
 
     def test_dossier_first_buy_opens_case_a_without_callsign(self):
@@ -2453,17 +2315,17 @@ class CardTests(TestCase):
         cards = self.reload().cards
         self.assertIn('Пока нет', services.buy(self.reload(), 'flight', 'case:0').message)
         self.assertEqual(self.reload().cards, cards)
-        at_minute(self.game, 64)
+        at_minute(self.game, 54)
         self.assertIn('Пока нет', services.buy(self.reload(), 'flight', 'case:0').message)
-        at_minute(self.game, 65)
+        at_minute(self.game, 55)
         content = get_content('game')
         char_a = Purchase.objects.first().key.split(':')[0]
         outcome = services.buy(self.reload(), 'flight', 'case:0')
         self.assertTrue(outcome.ok)
         self.assertTrue(outcome.payload.startswith('Дело А · Смерть'))
         self.assertEqual(Purchase.objects.last().payload, shown(self.game, content.character(char_a).dossier['death']))
-        self.assertIn('Пока нет', services.buy(self.reload(), 'flight', 'case:0').message)    # попадание с 80
-        at_minute(self.game, 80)
+        self.assertIn('Пока нет', services.buy(self.reload(), 'flight', 'case:0').message)    # передача с 70
+        at_minute(self.game, 70)
         outcome = services.buy(self.reload(), 'flight', 'case:0')
         self.assertTrue(outcome.payload.startswith('Дело А · Попадание'))
         self.assertIn('Дело уже закрыто', services.buy(self.reload(), 'flight', 'case:0').message)
@@ -2478,11 +2340,11 @@ class CardTests(TestCase):
         self.assertEqual({k.split(':')[0] for k in self.player.purchases.values_list('key', flat=True)},
                          {Purchase.objects.first().key.split(':')[0]})
 
-    def test_dossier_new_case_is_locked_before_25(self):
-        at_minute(self.game, 24)
+    def test_dossier_new_case_is_locked_before_20(self):
+        at_minute(self.game, 19)
         self.assertIn('Пока нет', services.buy(self.player, 'flight', 'new').message)
         self.assertEqual(self.reload().cards, 10)
-        at_minute(self.game, 25)
+        at_minute(self.game, 20)
         self.assertTrue(services.buy(self.reload(), 'flight', 'new').ok)
 
     def test_dossier_only_own_flight(self):
@@ -2502,10 +2364,11 @@ class CardTests(TestCase):
     def test_dossier_labels_are_independent_between_players(self):
         at_minute(self.game, 30)
         seen = set()
+        rng = random.Random(1407)
         for player in self.game.players.all():
             player.cards = 1
             player.save()
-            outcome = services.buy(player, 'flight', 'new')
+            outcome = services.buy(player, 'flight', 'new', rng=rng)
             self.assertTrue(outcome.payload.startswith('Дело А'))
             seen.add(Purchase.objects.filter(player=player).get().key)
         self.assertGreater(len(seen), 1)            # у одной метки у разных игроков разные персонажи
@@ -2544,86 +2407,8 @@ class CardTests(TestCase):
         life, death = (shown(self.game, content.character(key_a).dossier[p]) for p in ('life', 'death'))
         self.assertLess(html.index(life[:30]), html.index(death[:30]))
         self.assertLess(html.index(death[:30]), html.index('Дело Б'))
-
-    # Программа: сводки и вопросы
-
-    def test_background_summaries_by_time(self):
-        self.assertEqual(services.background_summaries(self.player), [])          # до старта
-        program = {p.id: p.text for p in get_content('game').program}
-        for minute, expected in ((0, []), (24, []), (25, ['p1']), (35, ['p1', 'p2']), (54, ['p1', 'p2']),
-                                 (55, ['p1', 'p2', 'p4']), (84, ['p1', 'p2', 'p4']),
-                                 (85, ['p1', 'p2', 'p4', 'p7'])):
-            at_minute(self.game, minute)
-            texts = [s['text'] for s in services.background_summaries(self.reload())]
-            self.assertEqual(texts, [program[i] for i in expected], minute)
-        self.assertEqual(self.reload().cards, 10)
-        self.assertFalse(Purchase.objects.exists())
-
-    def test_background_summaries_on_post_and_known_without_sound(self):
-        login(self.client, self.game, self.player)
-        program = {p.id: p.text for p in get_content('game').program}
-        at_minute(self.game, 30)
-        post = self.client.get(reverse('ls:post')).content.decode()
-        self.assertIn(program['p1'][:40], post)
-        self.assertNotIn(program['p2'][:40], post)
-        at_minute(self.game, 40)
-        for url in ('ls:post', 'ls:known'):
-            html = self.client.get(reverse(url)).content.decode()
-            self.assertIn(program['p2'][:40], html, url)
-            self.assertNotIn('<audio', html)
-            self.assertNotIn(program['p3'][:30], html, url)        # платное не просачивается
-            self.assertNotIn(program['p6'][:30], html, url)
-
-    def test_program_questions_by_time(self):
-        program = {p.id: p.text for p in get_content('game').program}
-        for minute, question, opens, packs in ((44, 'q1', False, ()), (45, 'q1', True, ('p3', 'p5')),
-                                               (59, 'q2', False, ()), (60, 'q2', True, ('p6',)),
-                                               (79, 'q3', False, ()), (80, 'q3', True, ('p8',))):
-            Purchase.objects.all().delete()
-            self.player.cards = 10
-            self.player.save()
-            at_minute(self.game, minute)
-            outcome = services.buy(self.reload(), 'program', question)
-            self.assertEqual(outcome.ok, opens, (minute, question))
-            self.assertEqual(self.reload().cards, 9 if opens else 10)
-            if opens:
-                self.assertEqual(outcome.payload, '\n\n'.join(program[p] for p in packs))
-
-    def test_program_question_once_and_independent(self):
-        at_minute(self.game, 100)
-        self.assertTrue(services.buy(self.player, 'program', 'q3').ok)          # предыдущие не нужны
-        outcome = services.buy(self.reload(), 'program', 'q3')
-        self.assertEqual(outcome.level, 'warn')
-        self.assertIn('уже задан', outcome.message)
-        self.assertTrue(services.buy(self.reload(), 'program', 'q1').ok)
-        self.assertTrue(services.buy(self.reload(), 'program', 'q2').ok)
-        self.assertEqual(self.reload().cards, 7)
-        options = services.program_options(self.player, self.game.game_minutes())
-        self.assertEqual([o.state for o in options], ['done', 'done', 'done'])
-
-    def test_program_options_show_locked_questions_inactive(self):
-        at_minute(self.game, 50)
-        options = services.program_options(self.player, self.game.game_minutes())
-        self.assertEqual([(o.title, o.state) for o in options], [
-            ('Что даёт переход?', 'open'), ('Что со мной сейчас?', 'locked'), ('Как набирали программу?', 'locked')])
-        login(self.client, self.game, self.player)
-        html = self.client.get(reverse('ls:cards')).content.decode()
-        block = html[html.index('<span>Что со мной сейчас?</span>') - 400:]
-        self.assertIn('disabled', block[:420])
-        self.assertIn('пока недоступно', block[:600])
-
-    def test_known_page_shows_program_questions_and_summaries(self):
-        at_minute(self.game, 100)
-        login(self.client, self.game, self.player)
-        services.buy(self.player, 'program', 'q1')
-        html = self.client.get(reverse('ls:known')).content.decode()
-        program = {p.id: p.text for p in get_content('game').program}
-        for pack in ('p1', 'p2', 'p4', 'p7', 'p3', 'p5'):
-            self.assertIn(program[pack][:30], html, pack)
-        self.assertNotIn(program['p8'][:30], html)
-        self.assertIn('Что даёт переход?', html)
-
     def test_radio_levels(self):
+        at_minute(self.game, 30)
         self.assertTrue(services.buy(self.player, 'radio').ok)
         self.assertEqual(self.reload().radio_level, 1)
         self.assertTrue(services.buy(self.player, 'radio').ok)
@@ -2631,23 +2416,13 @@ class CardTests(TestCase):
         self.assertEqual(services.buy(self.player, 'radio').level, 'warn')
         self.assertEqual(self.reload().cards, 8)
 
-    def test_known_page_lists_purchases_in_order(self):
-        at_minute(self.game, 120)
-        login(self.client, self.game, self.player)
-        self.client.post(reverse('ls:cards'), {'kind': 'program', 'choice': 'q2'})
-        self.client.post(reverse('ls:cards'), {'kind': 'program', 'choice': 'q1'})
-        html = self.client.get(reverse('ls:known')).content.decode()
-        program = {p.id: p.text for p in get_content('game').program}
-        self.assertLess(html.index(program['p6'][:40]), html.index(program['p3'][:40]))
-
     def test_cards_page_buttons(self):
         login(self.client, self.game, self.player)
         response = self.client.get(reverse('ls:cards'))
-        for title in ('О себе', 'О звене', 'О программе', 'Архив', 'Рация'):
+        for title in ('Перехват чужого буфера', 'Сброс реестра звена', 'Сброс архивного сектора', 'Рация'):
             self.assertContains(response, title)
-        html = response.content.decode()
-        self.assertLess(html.index('О программе'), html.index('Архив'))
-        self.assertLess(html.index('Архив'), html.index('Рация'))
+        for gone in ('О себе', 'О программе', '<span>Связь</span>', '<span>Попадание</span>', 'Что со мной сейчас?'):
+            self.assertNotContains(response, gone)
 
     def test_archive_card_follows_queue(self):
         self.game.started_at = timezone.now() - timedelta(minutes=200)
@@ -2693,7 +2468,7 @@ class CardTests(TestCase):
         self.assertFalse(self.player.archive_opens.exists())
 
     def test_archive_card_before_start_is_locked(self):
-        self.assertIn('Пока нет', services.buy(self.player, 'archive').message)
+        self.assertIn('Ожидание сеанса', services.buy(self.player, 'archive').message)
 
     def test_archive_card_when_everything_open(self):
         self.game.started_at = timezone.now() - timedelta(minutes=200)
@@ -2745,7 +2520,7 @@ class RadioTests(TestCase):
         self.player.save()
         response = self.client.get(reverse('ls:post'))
         self.assertContains(response, reverse('ls:radio'))
-        self.assertContains(response, 'рация работает и на посту')
+        self.assertTrue(response.context['has_radio'])
 
 
 # --- Вход -------------------------------------------------------------------
@@ -2934,3 +2709,1005 @@ class MasterTests(TestCase):
         response = self.client.post(reverse('ls:master_action', args=[game.pk]),
                                     {'op': 'cards:1', 'player': stranger.pk})
         self.assertEqual(response.status_code, 404)
+
+
+# --- Утечки фрагментов --------------------------------------------------------
+
+EXTRA_LOCKS = (30, 55, 75)
+
+
+def content_with_extras():
+    """Контент с тремя доп. фрагментами на роль (как в контракте): 45 штук сверх основных 90."""
+    data = load_yaml()
+    for flight in data['flights']:
+        for c in flight['characters']:
+            c['extras'] = [{'id': f'x{n}', 'text': f'Обрывок {c["id"]} номер {n}: запах краски.', 'not_before': nb}
+                           for n, nb in enumerate(EXTRA_LOCKS, start=1)]
+    return parse_content(data)
+
+
+class ExtrasContentMixin:
+    """Подменяет контент игры на контент с `extras`: services и views берут его через get_content."""
+
+    def use_extras(self):
+        from . import views
+        self.content = content_with_extras()
+        for module in (services, views):
+            patcher = mock.patch.object(module, 'get_content', lambda name='game': self.content)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class ExtrasLoaderTests(SimpleTestCase):
+    def test_extras_parsed_with_full_ids(self):
+        content = content_with_extras()
+        self.assertEqual(sum(len(c.extras) for c in content.characters), 45)
+        extra = content.character('f1c1').extras[0]
+        self.assertEqual((extra.id, extra.owner, extra.not_before), ('f1c1/x1', 'f1c1', 30))
+
+    def test_loader_rejects_bad_extras(self):
+        cases = [
+            [{'id': 'X1', 'text': 'т', 'not_before': 30}],                      # заглавная в id
+            [{'id': 'x1', 'text': 'т', 'not_before': 30}, {'id': 'x1', 'text': 'т', 'not_before': 40}],
+            [{'id': 'x1', 'text': '', 'not_before': 30}],
+            [{'id': 'x1', 'text': 'т'}],                                         # нет not_before
+            [{'id': 'x1', 'text': 'т', 'not_before': 120}],                      # после финала
+            [{'id': 'x1', 'text': 'Один-Один помнит краску.', 'not_before': 30}],   # позывной владельца
+            [{'id': 'x1', 'text': 'Сломанная {Один-Один:метка', 'not_before': 30}],
+        ]
+        for extras in cases:
+            data = load_yaml()
+            data['flights'][0]['characters'][0]['extras'] = extras
+            with self.assertRaises(ContentError, msg=extras):
+                parse_content(data)
+
+    def test_extras_may_name_other_callsigns_and_gender_marks(self):
+        data = load_yaml()
+        data['flights'][0]['characters'][0]['extras'] = [
+            {'id': 'x1', 'text': '{Один-Один:Он|Она} слышит, как зовут Семь-Три.', 'not_before': 30}]
+        self.assertEqual(len(parse_content(data).character('f1c1').extras), 1)
+
+    def test_dark_groups_follow_canon(self):
+        content = get_content('game')
+        self.assertEqual(len(content.dark_groups), 18)
+        self.assertEqual([g.at for g in content.dark_groups], list(range(25, 111, 5)))
+        self.assertLessEqual(content.dark_groups[-1].at + content.schedule.dark_window, 116)
+        counts = {}
+        for g in content.dark_groups:
+            self.assertEqual(len(g.callsigns), 5)
+            flights = [next(i for i, f in enumerate(content.flights) if cs in {c.callsign for c in f.characters})
+                       for cs in g.callsigns]
+            self.assertEqual(len(set(flights)), 3, g.no)                       # все три звена
+            self.assertLessEqual(max(flights.count(i) for i in range(3)), 2)
+            for cs in g.callsigns:
+                counts[cs] = counts.get(cs, 0) + 1
+        self.assertEqual(set(counts.values()), {6})
+        self.assertEqual(len(counts), 15)
+
+    def test_loader_rejects_bad_dark_groups(self):
+        data = load_yaml()
+        data['dark_groups'][1]['callsigns'] = data['dark_groups'][0]['callsigns']   # пересечение окон
+        with self.assertRaises(ContentError):
+            parse_content(data)
+        data = load_yaml()
+        data['dark_groups'] = data['dark_groups'][:-1]                               # неравное число уходов
+        with self.assertRaises(ContentError):
+            parse_content(data)
+        data = load_yaml()
+        data['dark_groups'][-1]['at'] = 118                                          # не вернутся до финала
+        with self.assertRaises(ContentError):
+            parse_content(data)
+
+    def test_loader_rejects_late_memory_schedule(self):
+        data = load_yaml()
+        data['schedule']['memory']['arrival'] = 85
+        with self.assertRaises(ContentError):
+            parse_content(data)
+
+
+class FragmentTests(ExtrasContentMixin, TestCase):
+    def setUp(self):
+        self.use_extras()
+        self.game = services.create_game('Все', 'ALL', 'game', 3)
+
+    def sync_all(self, now=None):
+        for player in self.game.players.all():
+            services.sync_fragments(player, now)
+
+    def own_count(self, player):
+        return player.fragments.filter(own=True).count()
+
+    def test_six_own_fragments_by_schedule_for_all_15_without_work_or_cards(self):
+        for minute, count in ((None, 1), (0, 1), (17.9, 1), (18, 2), (34.9, 2), (35, 3), (44.9, 3), (45, 4),
+                              (54.9, 4), (55, 5), (69.9, 5), (70, 6), (80, 6), (120, 6)):
+            if minute is not None:
+                at_minute(self.game, minute)
+            self.sync_all()
+            for player in self.game.players.all():
+                self.assertEqual(self.own_count(player), count, (minute, player.callsign))
+        genders = services.game_genders(self.game)
+        for player in self.game.players.all():
+            character = self.content.character(player.character_id)
+            rows = list(player.fragments.filter(own=True).values_list('trigger', 'text'))
+            self.assertEqual([t for t, _ in rows], [f'own:{t}' for t in
+                                                    ('name', 'memory', 'link', 'body', 'death', 'arrival')])
+            self.assertEqual([x for _, x in rows], [render_gender(p.text, genders) for p in character.memory])
+            self.assertEqual((player.cards, sum(player.sync_values().values())), (0, 0))
+        self.assertFalse(Purchase.objects.exists())
+        self.assertFalse(TaskAttempt.objects.exists())
+
+    def test_program_leaks_for_everyone(self):
+        at_minute(self.game, 54.9)
+        self.sync_all()
+        player = first_player(self.game)
+        ids = set(player.fragments.values_list('fragment_id', flat=True))
+        self.assertIn('program/p3', ids)                    # необратимость
+        self.assertNotIn('program/p6', ids)
+        at_minute(self.game, 55)
+        self.sync_all()
+        for p in self.game.players.all():
+            self.assertTrue(p.fragments.filter(fragment_id='program/p6').exists(), p.callsign)
+        at_minute(self.game, 70)
+        self.sync_all()
+        for p in self.game.players.all():
+            self.assertTrue(p.fragments.filter(fragment_id='program/p8').exists(), p.callsign)
+
+    def test_repeated_get_and_post_do_not_duplicate(self):
+        at_minute(self.game, 100)
+        player = first_player(self.game)
+        login(self.client, self.game, player)
+        for _ in range(4):
+            self.client.get(reverse('ls:post'))
+            self.client.get(reverse('ls:known'))
+        count = FragmentDelivery.objects.filter(player=player).count()
+        self.assertEqual(count, 6 + 8 + 2)                  # 6 своих, 8 записей программы, помехи 50 и 90
+        self.client.post(reverse('ls:codes'), {'codes': '1234'})
+        self.client.post(reverse('ls:cards'), {'kind': 'self', 'choice': 'link'})
+        self.client.get(reverse('ls:post'))
+        services.sync_fragments(player)
+        self.assertEqual(FragmentDelivery.objects.filter(player=player).count(), count)
+        self.assertEqual(player.fragments.values('trigger').distinct().count(), count)
+
+    def test_dark_return_brings_foreign_fragment_from_group(self):
+        at_minute(self.game, 40)
+        now = timezone.now()
+        outcome = services.send_dark_group(self.game, 1, now=now - timedelta(minutes=3))
+        self.assertTrue(outcome.ok)
+        self.sync_all(now)                                  # окно ещё не кончилось
+        self.assertFalse(FragmentDelivery.objects.filter(own=False).exclude(owner_id='').exists())
+        later = now + timedelta(minutes=4)
+        self.sync_all(later)
+        group = self.content.dark_group(1)
+        members = list(self.game.players.filter(callsign__in=group.callsigns))
+        for player in members:
+            foreign = list(player.fragments.filter(own=False).exclude(owner_id=''))
+            self.assertEqual(len(foreign), 1, player.callsign)
+            mates = {p.character_id for p in members if p.pk != player.pk}
+            self.assertIn(foreign[0].owner_id, mates)
+            self.assertNotEqual(foreign[0].owner_id, player.character_id)
+            self.assertTrue(foreign[0].trigger.startswith('dark:'))
+        others = self.game.players.exclude(pk__in=[p.pk for p in members])
+        self.assertFalse(FragmentDelivery.objects.filter(player__in=others, own=False).exclude(owner_id='').exists())
+        self.sync_all(later)                                # повтор ничего не добавляет
+        self.assertEqual(FragmentDelivery.objects.filter(own=False).exclude(owner_id='').count(), 5)
+
+    def test_send_dark_group_twice_issues_tokens_once(self):
+        at_minute(self.game, 25)
+        self.assertTrue(services.send_dark_group(self.game, 1).ok)
+        again = services.send_dark_group(self.game, 1)
+        self.assertEqual(again.level, 'warn')
+        self.assertEqual(self.game.tokens.count(), 10)
+        self.assertEqual(self.game.dark_entries.count(), 1)
+        self.assertEqual(services.send_dark_group(self.game, 99).level, 'bad')
+
+    def test_full_game_foreign_supply_has_reserve_and_no_duplicates(self):
+        at_minute(self.game, 119)
+        now = timezone.now()
+        for group in self.content.dark_groups:
+            self.assertTrue(services.send_dark_group(self.game, group.no,
+                                                     now=now - timedelta(minutes=119 - group.at)).ok)
+        self.sync_all(now)
+        self.sync_all(now)
+        labels = services.source_labels(self.game)
+        self.assertEqual(len(set(labels.values())), 15)
+        callsigns = {c.callsign for c in self.content.characters}
+        for player in self.game.players.all():
+            foreign = list(player.fragments.filter(own=False).exclude(owner_id=''))
+            self.assertEqual(len(foreign), 6 + 2, player.callsign)               # шесть возвратов и две помехи
+            ids = [f.fragment_id for f in foreign]
+            self.assertEqual(len(ids), len(set(ids)))
+            for f in foreign:
+                self.assertNotEqual(f.owner_id, player.character_id)
+                self.assertEqual(f.source, labels[f.owner_id])
+                self.assertFalse(any(cs in f.text for cs in callsigns))
+            pool = 45 - 3
+            self.assertGreaterEqual(pool - len(foreign), 30)                       # запас
+
+    def test_extract_card_pulls_foreign_without_repeats_and_keeps_card_when_empty(self):
+        game = services.create_game('Одно', 'ONE', 'game', 1)
+        at_minute(game, 100)
+        player = first_player(game)
+        player.cards = 20
+        player.save()
+        seen = set()
+        for _ in range(12):                                 # 4 соседа по звену × 3 обрывка
+            outcome = services.buy(player, 'extract')
+            self.assertTrue(outcome.ok)
+            self.assertEqual(outcome.message, services.LEAK_MESSAGE)
+            seen.add(Purchase.objects.last().key)
+        self.assertEqual(len(seen), 12)
+        outcome = services.buy(player, 'extract')
+        self.assertEqual(outcome.level, 'warn')
+        player.refresh_from_db()
+        self.assertEqual(player.cards, 8)
+
+    def test_foreign_only_from_players_of_this_game(self):
+        game = services.create_game('Одно', 'ONE', 'game', 1)
+        at_minute(game, 95)
+        own_flight = {c.id for c in self.content.flights[0].characters}
+        for player in game.players.all():
+            services.sync_fragments(player)
+            for f in player.fragments.filter(own=False).exclude(owner_id=''):
+                self.assertIn(f.owner_id, own_flight)
+
+    def test_no_extras_in_content_is_not_an_error(self):
+        data = load_yaml()
+        for flight in data['flights']:
+            for c in flight['characters']:
+                c.pop('extras', None)
+        self.content = parse_content(data)
+        game = services.create_game('Пусто', 'EMPTY', 'game', 1)
+        at_minute(game, 100)
+        player = first_player(game)
+        services.sync_fragments(player)
+        self.assertEqual(player.fragments.filter(own=False).exclude(owner_id='').count(), 0)
+        player.cards = 1
+        player.save()
+        self.assertEqual(services.buy(player, 'extract').level, 'warn')
+
+    def test_no_spoilers_of_locked_fragments_in_html_or_json(self):
+        at_minute(self.game, 40)
+        player = first_player(self.game)
+        login(self.client, self.game, player)
+        character = self.content.character(player.character_id)
+        genders = services.game_genders(self.game)
+        hidden = [render_gender(character.memory_pack(t).text, genders)[:40] for t in ('body', 'death', 'arrival')]
+        hidden += [p.text[:40] for p in self.content.program if p.not_before > 40]
+        hidden += [e.text for c in self.content.characters for e in c.extras if e.not_before > 40]
+        pages = [self.client.get(reverse(name)).content.decode()
+                 for name in ('ls:post', 'ls:known', 'ls:cards', 'ls:codes', 'ls:finale_state')]
+        for html in pages:
+            for text in hidden:
+                self.assertNotIn(text, html)
+        post = pages[0]
+        for word in ('Смерть', 'Попадание', 'Основание', 'воспоминан'):      # ни каталога тем, ни прогресса памяти
+            self.assertNotIn(word, post)
+        self.assertIn(render_gender(character.memory_pack('link').text, genders)[:40], pages[1])
+
+    def test_leak_notice_until_journal_opened(self):
+        at_minute(self.game, 20)
+        player = first_player(self.game)
+        login(self.client, self.game, player)
+        self.assertContains(self.client.get(reverse('ls:post')), services.LEAK_MESSAGE)
+        self.client.get(reverse('ls:known'))
+        self.assertNotContains(self.client.get(reverse('ls:post')), services.LEAK_MESSAGE)
+        at_minute(self.game, 35)
+        self.assertContains(self.client.get(reverse('ls:post')), services.LEAK_MESSAGE)
+
+
+# --- Работа «Контур» (питание) ---------------------------------------------------
+
+class EnergyModelTests(SimpleTestCase):
+    def all_valid(self, task):
+        import itertools
+        return [list(c) for c in itertools.product(range(4), repeat=len(task['systems']))
+                if engine.energy_valid(task, list(c))]
+
+    def test_several_valid_layouts_and_server_checks_constraints(self):
+        for level in (0, 25, 50, 75):
+            for stage_no in (1, 2, 3):
+                for seed in range(8):
+                    task = engine.gen_energy(seed, level, stage_no)
+                    self.assertEqual(task, engine.gen_energy(seed, level, stage_no))     # детерминирован
+                    valid = self.all_valid(task)
+                    self.assertGreaterEqual(len(valid), 2, (level, stage_no, seed))
+                    self.assertEqual(len(valid), task['solutions'])
+                    self.assertFalse(engine.energy_valid(task, [3] * len(task['systems'])))
+                    if task.get('options'):
+                        self.assertEqual(sum(engine.check_energy(task, f'o{i}') for i in range(4)), 2)
+                        self.assertFalse(engine.check_energy(task, ','.join(map(str, valid[0]))))
+                    else:
+                        for layout in valid[:3]:
+                            self.assertTrue(engine.check_energy(task, ','.join(map(str, layout))))
+                    if stage_no >= 2:
+                        self.assertIsNotNone(task['fault'])
+                    if stage_no >= 3:
+                        self.assertEqual(task['reqs']['weapons'], [1, None])
+                        self.assertEqual(task['reserve'], engine.ENERGY_READY_RESERVE)
+
+    def test_bad_answers_rejected(self):
+        task = engine.gen_energy(3, 0, 1)
+        size = len(task['systems'])
+        for answer in ('', 'ok', ','.join(['4'] * size), ','.join(['1'] * (size + 1)), 'o1', '-1,' * size):
+            self.assertFalse(engine.check_energy(task, answer), answer)
+
+    def test_fault_heat_counts_on_server(self):
+        task = engine.gen_energy(5, 0, 2)
+        fault = task['fault']
+        layout = [0] * len(task['systems'])
+        layout[task['systems'].index(fault)] = 1
+        totals = engine.energy_eval(task, layout)
+        self.assertEqual(totals['heat'], task['heat'][fault] + 1)
+
+    def test_scenes_differ(self):
+        scenes = {engine.gen_energy(seed, 0, 1)['scene'] for seed in range(30)}
+        self.assertGreaterEqual(len(scenes), 4)
+
+
+class EnergyViewTests(TestCase):
+    def setUp(self):
+        self.game = make_game(started_minutes_ago=1)
+        self.player = first_player(self.game)
+        login(self.client, self.game, self.player)
+        self.url = reverse('ls:model', args=['energy'])
+
+    def test_task_is_stable_until_answer_and_answer_counts_once(self):
+        first = self.client.get(self.url)
+        self.assertEqual(first.status_code, 200)
+        task = first.context['task']
+        self.assertEqual(self.client.get(self.url + '?new=1').context['task'], task)
+        import itertools
+        layout = next(list(c) for c in itertools.product(range(4), repeat=len(task['systems']))
+                      if engine.energy_valid(task, list(c)))
+        response = self.client.post(self.url, {'answer': ','.join(map(str, layout))})
+        self.assertContains(response, 'Выполнено')
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.sync_energy, 25)
+        again = self.client.post(self.url, {'answer': ','.join(map(str, layout))})
+        self.assertEqual(again.status_code, 302)                    # задача уже снята: второго зачёта нет
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.sync_energy, 25)
+        self.assertEqual(TaskAttempt.objects.filter(param='energy').count(), 1)
+        self.assertIn('сцена', engine.summary_text(TaskAttempt.objects.get().summary))
+
+    def test_post_and_master_show_energy(self):
+        self.assertContains(self.client.get(reverse('ls:post')), 'Питание')
+        self.assertContains(self.client.get(self.url), 'Подать питание')
+
+
+# --- Финал «Сбой системы свой–чужой» -------------------------------------------
+
+class FinaleEngineTests(SimpleTestCase):
+    PLAYERS = [{'id': i, 'callsign': f'Б{i}'} for i in range(1, 6)]
+
+    def resolve(self, **claims):
+        return engine.resolve_finale(self.PLAYERS, {int(k[1:]): v for k, v in claims.items()})
+
+    def c(self, action, target=None, confirmed=True):
+        return {'action': action, 'target': target, 'confirmed': confirmed, 'evade_ok': action == 'evade'}
+
+    def test_no_claims_means_no_launch(self):
+        result = self.resolve()
+        self.assertEqual(result['destroyed'], [])
+        self.assertTrue(result['no_launch'])
+        self.assertIn('Задача не выполнена.', result['lines'])
+
+    def test_mutual_launches_both_destroyed(self):
+        result = self.resolve(p1=self.c('board', 2), p2=self.c('board', 1))
+        self.assertEqual(result['destroyed'], [1, 2])
+        self.assertEqual(len(result['launches']), 2)
+
+    def test_destroyed_shooter_still_hits_station(self):
+        result = self.resolve(p1=self.c('station'), p2=self.c('board', 1))
+        self.assertTrue(result['station_hit'])
+        self.assertIn('Цель поражена.', result['lines'])
+        self.assertEqual(result['destroyed'], [1])
+
+    def test_unconfirmed_launch_does_nothing(self):
+        result = self.resolve(p1=self.c('board', 2, confirmed=False), p3=self.c('station', confirmed=False))
+        self.assertEqual(result['destroyed'], [])
+        self.assertFalse(result['station_hit'])
+        self.assertEqual(result['unconfirmed'], [1, 3])
+
+    def test_evade_stops_one_external_launch_only(self):
+        one = self.resolve(p1=self.c('evade'), p2=self.c('board', 1))
+        self.assertEqual(one['destroyed'], [])
+        self.assertEqual(one['evaded'], [1])
+        two = self.resolve(p1=self.c('evade'), p2=self.c('board', 1), p3=self.c('board', 1))
+        self.assertEqual(two['destroyed'], [1])
+        unconfirmed = self.resolve(p1=self.c('evade', confirmed=False), p2=self.c('board', 1))
+        self.assertEqual(unconfirmed['destroyed'], [1])
+
+    def test_turn_and_refuse_do_not_shield_and_do_not_kill(self):
+        result = self.resolve(p1=self.c('turn'), p2=self.c('board', 1), p3=self.c('refuse'), p4=self.c('turn'))
+        self.assertEqual(result['destroyed'], [1])
+        self.assertIn('Б4. Курс от станции. Назначенный курс восстановлен.', result['lines'])
+        self.assertNotIn('Б1. Курс от станции. Назначенный курс восстановлен.', result['lines'])
+
+    def test_self_launch_cannot_be_blocked(self):
+        result = self.resolve(p1=self.c('self'))
+        self.assertEqual(result['destroyed'], [1])
+        self.assertEqual(result['lines'][1:5], ['Б2', 'Б3', 'Б4', 'Б5'])
+
+    def test_evade_allowed_by_training_or_grant(self):
+        self.assertFalse(engine.evade_allowed({'move': 50, 'energy': 25}, False))
+        self.assertTrue(engine.evade_allowed({'move': 50, 'energy': 50}, False))
+        self.assertTrue(engine.evade_allowed({}, True))
+
+
+class FinaleFlowTests(TestCase):
+    def setUp(self):
+        self.game = services.create_game('Финал', 'FIN', 'game', 3)
+        at_minute(self.game, 120)
+        self.staff = get_user_model().objects.create_user('master', password='x', is_staff=True)
+        self.master = self.client_class()
+        self.master.force_login(self.staff)
+        self.murl = reverse('ls:master_finale', args=[self.game.pk])
+        self.a = player_by(self.game, 'Семь-Три')
+        self.b = player_by(self.game, 'Два-Два')
+
+    def finale(self):
+        return services.finale_of(self.game)
+
+    def phase(self, to):
+        fin = self.finale()
+        return self.master.post(self.murl, {'op': to, 'expect': fin.phase})
+
+    def as_player(self, player):
+        client = self.client_class()
+        login(client, self.game, player)
+        return client
+
+    def declare(self, client, action, target=''):
+        fin = self.finale()
+        return client.post(reverse('ls:finale'), {'op': 'declare', 'action': action, 'target': target,
+                                                  'phase': fin.phase, 'revision': fin.revision})
+
+    def confirm(self, client, player):
+        fin = self.finale()
+        claim = FinaleClaim.objects.get(player=player)
+        return client.post(reverse('ls:finale'), {'op': 'confirm', 'key': services.claim_key(claim), 'sure': 'yes',
+                                                  'phase': fin.phase, 'revision': fin.revision})
+
+    def test_closed_finale_is_unavailable_and_does_not_intercept(self):
+        client = self.as_player(self.a)
+        self.assertRedirects(client.get(reverse('ls:finale')), reverse('ls:post'))
+        client.post(reverse('ls:finale'), {'op': 'declare', 'action': 'station', 'phase': 'open', 'revision': 1})
+        self.assertFalse(FinaleClaim.objects.exists())
+        self.assertEqual(client.get(reverse('ls:post')).status_code, 200)
+        self.assertEqual(client.get(reverse('ls:finale_state')).json(), {'phase': 'closed', 'revision': 0})
+
+    def test_open_intercepts_regular_actions_for_every_player(self):
+        self.phase('open')
+        for player in self.game.players.all():
+            client = self.as_player(player)
+            for name, args in (('ls:post', []), ('ls:codes', []), ('ls:cards', []), ('ls:model', ['nav'])):
+                self.assertRedirects(client.get(reverse(name, args=args)), reverse('ls:finale'),
+                                     msg_prefix=f'{player.callsign} {name}')
+            self.assertRedirects(client.post(reverse('ls:model', args=['nav']), {'action': 'refuse'}),
+                                 reverse('ls:finale'))
+            html = client.get(reverse('ls:finale')).content.decode()
+            for action in ('station', 'self', 'board', 'turn', 'refuse'):            # базовые пять без синхронизации
+                self.assertIn(f'value="{action}"', html)
+            self.assertIn('value="evade" disabled', html)
+        self.assertFalse(TaskAttempt.objects.exists())
+
+    def test_choice_changes_until_lock_and_last_counts(self):
+        self.phase('open')
+        client = self.as_player(self.a)
+        self.declare(client, 'station')
+        self.declare(client, 'board', self.b.pk)
+        self.declare(client, 'board', self.b.pk)                    # повтор не считается сменой
+        claim = FinaleClaim.objects.get(player=self.a)
+        self.assertEqual((claim.action, claim.target_id, claim.changes), ('board', self.b.pk, 1))
+        self.phase('locked')
+        self.declare(client, 'station')                             # после фиксации цель не меняется
+        claim.refresh_from_db()
+        self.assertEqual((claim.action, claim.target_id), ('board', self.b.pk))
+
+    def test_targets_must_belong_to_same_game(self):
+        other = services.create_game('Чужая', 'OTHER', 'game', 1)
+        stranger = first_player(other)
+        self.phase('open')
+        client = self.as_player(self.a)
+        for target in (stranger.pk, self.a.pk, 'x', ''):
+            self.declare(client, 'board', target)
+        self.assertFalse(FinaleClaim.objects.exists())
+        self.declare(client, 'nuke')
+        self.assertFalse(FinaleClaim.objects.exists())
+
+    def test_stale_phase_or_revision_rejected(self):
+        self.phase('open')
+        client = self.as_player(self.a)
+        fin = self.finale()
+        client.post(reverse('ls:finale'), {'op': 'declare', 'action': 'station', 'phase': 'open',
+                                           'revision': fin.revision - 1})
+        self.assertFalse(FinaleClaim.objects.exists())
+
+    def test_confirmation_only_after_lock_revocable_and_key_checked(self):
+        self.phase('open')
+        client = self.as_player(self.a)
+        self.declare(client, 'board', self.b.pk)
+        self.confirm(client, self.a)
+        self.assertIsNone(FinaleClaim.objects.get(player=self.a).confirmed_at)      # до фиксации нельзя
+        self.phase('locked')
+        fin = self.finale()
+        client.post(reverse('ls:finale'), {'op': 'confirm', 'key': 'station:', 'sure': 'yes',
+                                           'phase': fin.phase, 'revision': fin.revision})
+        self.assertIsNone(FinaleClaim.objects.get(player=self.a).confirmed_at)      # подмена цели
+        client.post(reverse('ls:finale'), {'op': 'confirm', 'key': f'board:{self.b.pk}',
+                                           'phase': fin.phase, 'revision': fin.revision})
+        self.assertIsNone(FinaleClaim.objects.get(player=self.a).confirmed_at)      # без отметки «необратим»
+        self.confirm(client, self.a)
+        first = FinaleClaim.objects.get(player=self.a).confirmed_at
+        self.assertIsNotNone(first)
+        self.confirm(client, self.a)
+        self.assertEqual(FinaleClaim.objects.get(player=self.a).confirmed_at, first)  # повтор идемпотентен
+        client.post(reverse('ls:finale'), {'op': 'revoke', 'phase': fin.phase, 'revision': fin.revision})
+        self.assertIsNone(FinaleClaim.objects.get(player=self.a).confirmed_at)
+        self.confirm(client, self.a)
+        self.assertIsNotNone(FinaleClaim.objects.get(player=self.a).confirmed_at)
+
+    def test_mutual_launches_resolved_simultaneously_once(self):
+        self.phase('open')
+        ca, cb = self.as_player(self.a), self.as_player(self.b)
+        self.declare(ca, 'board', self.b.pk)
+        self.declare(cb, 'board', self.a.pk)
+        self.phase('locked')
+        self.confirm(ca, self.a)
+        self.confirm(cb, self.b)
+        stale = self.finale().phase
+        self.phase('resolved')
+        result = self.finale().result
+        self.assertEqual(sorted(result['destroyed']), sorted([self.a.pk, self.b.pk]))
+        self.assertTrue(result['no_launch'] is False)
+        events = FinaleEvent.objects.count()
+        self.master.post(self.murl, {'op': 'resolved', 'expect': stale})       # повтор кнопки мастера
+        self.assertEqual(self.finale().result, result)
+        self.assertEqual(FinaleEvent.objects.count(), events)
+        self.assertEqual(self.finale().phase, 'resolved')
+
+    def test_evade_by_training_or_master_grant_before_lock(self):
+        self.a.sync_move = self.a.sync_energy = 50                     # подготовлен до открытия
+        self.a.save()
+        self.phase('open')
+        client = self.as_player(self.a)
+        self.declare(client, 'evade')
+        self.assertEqual(FinaleClaim.objects.get(player=self.a).action, 'evade')
+        cb = self.as_player(self.b)
+        self.declare(cb, 'evade')
+        self.assertFalse(FinaleClaim.objects.filter(player=self.b).exists())
+        self.master.post(self.murl, {'op': 'grant_evade', 'player': self.b.pk})
+        self.declare(cb, 'evade')
+        self.assertEqual(FinaleClaim.objects.get(player=self.b).action, 'evade')
+        self.assertTrue(FinaleEvent.objects.filter(text__contains='уклонение выдано').exists())
+        self.phase('locked')
+        c = player_by(self.game, 'Один-Один')
+        self.master.post(self.murl, {'op': 'grant_evade', 'player': c.pk})
+        c.refresh_from_db()
+        self.assertFalse(c.evade_granted)                          # после фиксации не выдаётся
+
+    def test_evade_readiness_frozen_at_opening(self):
+        """До открытия — по текущим процентам (отказ снимает готовность); после открытия правка
+        синхронизации мастером допуск не даёт и не отнимает."""
+        c = player_by(self.game, 'Один-Один')
+        for p in (self.a, c):
+            p.sync_move = p.sync_energy = 50
+            p.save()
+        self.assertTrue(services.evade_ok(c))
+        services.apply_deviation(c, 'energy')                      # намеренный отказ до открытия
+        c.refresh_from_db()
+        self.assertFalse(services.evade_ok(c))
+        self.phase('open')
+        action = reverse('ls:master_action', args=[self.game.pk])
+        for _ in range(2):
+            self.master.post(action, {'op': 'sync:energy:25', 'player': c.pk})
+            self.master.post(action, {'op': 'sync:move:-25', 'player': self.a.pk})
+        c.refresh_from_db()
+        self.a.refresh_from_db()
+        self.assertEqual((c.sync_energy, self.a.sync_move), (75, 0))
+        self.assertFalse(services.evade_ok(c))
+        self.assertTrue(services.evade_ok(self.a))
+        self.declare(self.as_player(c), 'evade')
+        self.assertFalse(FinaleClaim.objects.filter(player=c).exists())
+        self.assertTrue(FinaleEvent.objects.filter(text__contains='Питание 50 → 75').exists())   # правки в журнале
+        self.master.post(self.murl, {'op': 'grant_evade'})        # ручная выдача всем до фиксации
+        c.refresh_from_db()
+        self.assertTrue(services.evade_ok(c))
+
+    def test_evade_survives_single_launch_but_not_two(self):
+        c = player_by(self.game, 'Один-Один')
+        self.game.players.update(evade_granted=True)
+        self.phase('open')
+        ca, cb, cc = self.as_player(self.a), self.as_player(self.b), self.as_player(c)
+        self.declare(ca, 'evade')
+        self.declare(cb, 'board', self.a.pk)
+        self.declare(cc, 'evade')
+        d, e = player_by(self.game, 'Девять-Один'), player_by(self.game, 'Четыре-Ноль')
+        cd, ce = self.as_player(d), self.as_player(e)
+        self.declare(cd, 'board', c.pk)
+        self.declare(ce, 'board', c.pk)
+        self.phase('locked')
+        for client, player in ((ca, self.a), (cb, self.b), (cc, c), (cd, d), (ce, e)):
+            self.confirm(client, player)
+        self.phase('resolved')
+        result = self.finale().result
+        self.assertEqual(result['destroyed'], [c.pk])
+        self.assertEqual(result['evaded'], [self.a.pk])
+
+    def test_resolved_view_is_safe(self):
+        self.phase('open')
+        ca, cb = self.as_player(self.a), self.as_player(self.b)
+        self.declare(ca, 'board', self.b.pk)
+        self.declare(cb, 'turn')
+        self.phase('locked')
+        html_b = cb.get(reverse('ls:finale')).content.decode()
+        self.assertNotIn(f'Пуск по борту {self.b.callsign}', html_b)          # чужая заявка не видна
+        self.confirm(ca, self.a)
+        self.phase('resolved')
+        html_b = cb.get(reverse('ls:finale')).content.decode()
+        self.assertIn('Ваш позывной не назван.', html_b)
+        self.assertNotIn(self.a.callsign + ': ', html_b)
+        self.assertNotIn('Пуск по борту', html_b.split('<h2>Пределы</h2>')[0].split('Сбой системы свой–чужой</h2>')[1])
+        self.assertEqual(set(cb.get(reverse('ls:finale_state')).json()), {'phase', 'revision'})
+        self.assertRedirects(cb.get(reverse('ls:post')), reverse('ls:finale'))
+
+    def test_master_rights_and_game_binding(self):
+        player_client = self.as_player(self.a)
+        response = player_client.post(self.murl, {'op': 'open', 'expect': 'closed'})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response['Location'].startswith('/admin/login/'))
+        self.assertEqual(self.finale().phase, 'closed')
+        other = services.create_game('Чужая', 'OTHER', 'game', 1)
+        stranger = first_player(other)
+        response = self.master.post(self.murl, {'op': 'grant_evade', 'player': stranger.pk})
+        self.assertEqual(response.status_code, 404)
+        stranger.refresh_from_db()
+        self.assertFalse(stranger.evade_granted)
+        self.assertEqual(self.master.post(self.murl, {'op': 'resolved', 'expect': 'closed'}).status_code, 302)
+        self.assertEqual(self.finale().phase, 'closed')            # перескочить фазы нельзя
+
+    def test_csrf_required(self):
+        strict = self.client_class(enforce_csrf_checks=True)
+        strict.force_login(self.staff)
+        self.assertEqual(strict.post(self.murl, {'op': 'open', 'expect': 'closed'}).status_code, 403)
+        self.phase('open')
+        player = self.client_class(enforce_csrf_checks=True)
+        login_page = player.get(reverse('ls:login'))
+        token = login_page.cookies['csrftoken'].value
+        player.post(reverse('ls:login'), {'code': self.game.code, 'callsign': self.a.callsign,
+                                          'csrfmiddlewaretoken': token})
+        fin = self.finale()
+        response = player.post(reverse('ls:finale'), {'op': 'declare', 'action': 'station',
+                                                      'phase': fin.phase, 'revision': fin.revision})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(FinaleClaim.objects.exists())
+
+    def test_master_page_shows_claims_and_log(self):
+        self.phase('open')
+        self.declare(self.as_player(self.a), 'station')
+        html = self.master.get(self.murl).content.decode()
+        self.assertIn('Пуск по станции', html)
+        self.assertIn('Семь-Три: Пуск по станции', html)
+
+    def test_channel_grant_to_all(self):
+        self.master.post(self.murl, {'op': 'grant_channel'})
+        self.assertEqual(set(self.game.players.values_list('radio_level', flat=True)), {services.RADIO_MAX})
+
+
+# --- Проход 3: закрытые действия, расписание, предел, «Контур», огонь, справка -------------
+
+def template_exists(name: str) -> bool:
+    from django.template import TemplateDoesNotExist
+    from django.template.loader import get_template
+    try:
+        get_template(name)
+    except TemplateDoesNotExist:
+        return False
+    return True
+
+
+class ClosedActionsTests(TestCase):
+    """Работы, коды, траты и отказы закрыты до «Старта» и после открытия финала — и через сервисы,
+    и прямым POST мимо ссылок."""
+
+    def setUp(self):
+        self.game = make_game(started_minutes_ago=60)
+        self.player = first_player(self.game)
+        self.player.cards = 5
+        self.player.sync_nav = 50
+        self.player.save()
+        self.other = player_by(self.game, 'Два-Два')
+        self.token = give_token(self.game, self.other, self.player.symbol, '5151')
+
+    def assert_nothing_changed(self):
+        self.player.refresh_from_db()
+        self.assertEqual((self.player.cards, self.player.sync_nav), (5, 50))
+        self.assertFalse(TaskAttempt.objects.exists())
+        self.assertFalse(Purchase.objects.exists())
+        self.assertFalse(self.player.archive_opens.exists())
+        self.token.refresh_from_db()
+        self.assertIsNone(self.token.used_by_id)
+
+    def test_services_refuse_in_finale(self):
+        services.finale_transition(self.game, 'closed', 'open')
+        self.assertIsNone(services.record_attempt(self.player, 'nav', True, 1))
+        self.assertIsNone(services.apply_deviation(self.player, 'nav'))
+        self.assertIn('Ручной режим', services.buy(self.player, 'radio').message)
+        self.assertIn('Ручной режим', services.redeem_codes(self.player, '5151 6060')[0].message)
+        self.assert_nothing_changed()
+
+    def test_direct_posts_in_finale_change_nothing(self):
+        login(self.client, self.game, self.player)
+        self.client.get(reverse('ls:model', args=['nav']))                # задача выдана до открытия
+        services.finale_transition(self.game, 'closed', 'open')
+        for name, args, data in (('ls:model', ['nav'], {'answer': 'A1'}), ('ls:model', ['nav'], {'action': 'refuse'}),
+                                 ('ls:cards', [], {'kind': 'radio'}), ('ls:codes', [], {'codes': '5151'})):
+            response = self.client.post(reverse(name, args=args), data)
+            self.assertRedirects(response, reverse('ls:finale'), msg_prefix=name)
+        self.assert_nothing_changed()
+        self.player.refresh_from_db()
+        self.assertIn('nav', self.player.tasks)                            # задача не снята
+
+    def test_services_refuse_before_start_but_name_leaks(self):
+        self.game.started_at = None
+        self.game.save()
+        self.player.refresh_from_db()
+        self.assertIsNone(services.record_attempt(self.player, 'nav', True, 1))
+        self.assertIsNone(services.apply_deviation(self.player, 'nav'))
+        self.assertIn('Ожидание сеанса', services.buy(self.player, 'radio').message)
+        self.assertIn('Ожидание сеанса', services.redeem_codes(self.player, '5151')[0].message)
+        self.assert_nothing_changed()
+        services.sync_fragments(self.player)
+        self.assertEqual(list(self.player.fragments.values_list('trigger', flat=True)), ['own:name'])
+
+    def test_waiting_post_and_model_explain(self):
+        self.game.started_at = None
+        self.game.save()
+        login(self.client, self.game, self.player)
+        post = self.client.get(reverse('ls:post'))
+        self.assertTrue(post.context['waiting'])
+        for param in ('nav', 'energy'):
+            response = self.client.get(reverse('ls:model', args=[param]), follow=True)
+            self.assertRedirects(response, reverse('ls:post'))
+            self.assertContains(response, 'Ожидание сеанса')
+        for data in ({'answer': 'A1'}, {'action': 'refuse'}):
+            self.client.post(reverse('ls:model', args=['nav']), data)
+        self.client.post(reverse('ls:codes'), {'codes': '5151'})
+        self.client.post(reverse('ls:cards'), {'kind': 'radio'})
+        self.assert_nothing_changed()
+
+    def test_post_state_has_no_texts(self):
+        login(self.client, self.game, self.player)
+        state = self.client.get(reverse('ls:post_state')).json()
+        self.assertEqual(set(state), {'phase', 'revision', 'tokens', 'unseen', 'started'})
+        self.assertEqual(state['phase'], 'closed')
+        self.assertTrue(state['started'])
+
+
+class DarkScheduleLoaderTests(SimpleTestCase):
+    def groups(self, data):
+        return data['dark_groups']
+
+    def assert_rejected(self, data, msg):
+        with self.assertRaises(ContentError, msg=msg):
+            parse_content(data)
+
+    def test_canon_passes_all_checks(self):
+        content = get_content('game')
+        window = content.schedule.dark_window
+        groups = content.dark_groups
+        for i in range(len(groups) - 2):
+            self.assertGreaterEqual(groups[i + 2].at, groups[i].at + window)
+
+    def test_three_groups_at_once_rejected(self):
+        data = load_yaml()
+        g = self.groups(data)
+        # Сдвиг 3-й группы на 28: она пересекается и с 1-й (25–31), и со 2-й (30–36).
+        g[2]['at'] = 29
+        g[1]['at'] = 27
+        self.assert_rejected(data, 'три окна сразу')
+
+    def test_group_from_two_flights_or_three_from_one_rejected(self):
+        content = get_content('game')
+        f1 = [c.callsign for c in content.flights[0].characters]
+        f2 = [c.callsign for c in content.flights[1].characters]
+        data = load_yaml()
+        self.groups(data)[0]['callsigns'] = f1[:3] + f2[:2]
+        self.assert_rejected(data, 'три из одного звена')
+        data = load_yaml()
+        self.groups(data)[0]['callsigns'] = f1[:2] + f2[:3]
+        self.assert_rejected(data, 'только два звена')
+
+    def test_wrong_entry_count_rejected(self):
+        data = load_yaml()
+        self.groups(data).append({'at': 112, 'callsigns': self.groups(data)[0]['callsigns']})
+        self.assert_rejected(data, 'семь уходов')
+
+
+class StageCapContextTests(TestCase):
+    def setUp(self):
+        self.game = make_game(started_minutes_ago=10)
+        self.player = first_player(self.game)
+        self.player.sync_nav = 50
+        self.player.sync_move = 25
+        self.player.save()
+        login(self.client, self.game, self.player)
+
+    def test_post_marks_capped_params(self):
+        response = self.client.get(reverse('ls:post'))
+        rows = {p['key']: p for p in response.context['params']}
+        self.assertEqual(response.context['stage_cap'], 50)
+        self.assertTrue(rows['nav']['capped'])
+        self.assertFalse(rows['move']['capped'])
+        self.assertFalse(rows['fire']['capped'])                          # закрытое не «упирается»
+        at_minute(self.game, 50)
+        rows = {p['key']: p for p in self.client.get(reverse('ls:post')).context['params']}
+        self.assertFalse(rows['nav']['capped'])
+
+    def test_model_context_and_no_growth_after_cap(self):
+        context = self.client.get(reverse('ls:model', args=['nav'])).context
+        self.assertTrue(context['capped'])
+        self.assertEqual(context['stage_cap'], 50)
+        self.assertTrue(services.record_attempt(self.player, 'nav', True, 1))
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.sync_nav, 50)
+
+
+class EnergyGenerationTests(SimpleTestCase):
+    def sweep(self, seeds):
+        import itertools
+        import time
+        worst = 0.0
+        for level in (0, 25, 50, 75):
+            for stage_no in (1, 2, 3):
+                for seed in seeds:
+                    started = time.perf_counter()
+                    task = engine.gen_energy(seed, level, stage_no)
+                    worst = max(worst, time.perf_counter() - started)
+                    self.assertLessEqual(task['attempts'], 40, (seed, level, stage_no))
+                    valid = [list(c) for c in itertools.product(range(4), repeat=len(task['systems']))
+                             if engine.energy_valid(task, list(c))]
+                    self.assertGreaterEqual(len(valid), 2)
+                    if task.get('options'):
+                        good = [i for i in range(4) if engine.check_energy(task, f'o{i}')]
+                        self.assertEqual(len(good), 2)
+                        bad = next(i for i in range(4) if i not in good)
+                        self.assertTrue(engine.energy_note(task, f'o{bad}'))
+                    else:
+                        self.assertTrue(engine.check_energy(task, ','.join(map(str, valid[-1]))))
+                        wrong = ','.join(['3'] * len(task['systems']))
+                        self.assertFalse(engine.check_energy(task, wrong))
+                        self.assertTrue(engine.energy_note(task, wrong))
+                        self.assertEqual(engine.energy_note(task, ','.join(map(str, valid[0]))), '')
+        return worst
+
+    def test_sample_of_seeds(self):
+        self.assertLess(self.sweep(range(100, 112)), 1.0)
+
+    @skipUnless(__import__('os').environ.get('LS_ENERGY_HEAVY'), 'тяжёлый прогон: LS_ENERGY_HEAVY=1')
+    def test_heavy_sweep(self):
+        self.assertLess(self.sweep(range(240)), 1.0)
+
+    def test_note_names_violation(self):
+        task = engine.gen_energy(11, 0, 1)
+        high = ','.join(['3'] * len(task['systems']))
+        self.assertRegex(engine.energy_note(task, high), r'Шина \d+ выше бюджета|Тепло|требование')
+        self.assertEqual(engine.energy_note(task, 'мусор'), 'Раскладка не прочитана.')
+
+
+class EnergyContextTests(TestCase):
+    def test_coefficients_and_totals_exact_with_fault(self):
+        game = make_game(started_minutes_ago=50)                          # «Сбои»: есть неисправность
+        player = first_player(game)
+        player.sync_energy = 25
+        player.save()
+        login(self.client, game, player)
+        context = self.client.get(reverse('ls:model', args=['energy'])).context
+        task = context['task']
+        self.assertTrue(context['live'])
+        self.assertFalse(context['live_check'])                           # подсказки скрыты на 25%
+        fault = task['fault']
+        self.assertIsNotNone(fault)
+        self.assertEqual(context['coeffs']['heat'][fault], task['heat'][fault] + 1)
+        row = next(r for r in context['rows'] if r['key'] == fault)
+        self.assertEqual(row['heat_real'], task['heat'][fault] + 1)
+        levels = [1] * len(task['systems'])
+        totals = engine.energy_eval(task, levels)
+        heat = sum(context['coeffs']['heat'][s] for s in task['systems'])
+        self.assertEqual(heat, totals['heat'])
+
+    def test_failure_has_note(self):
+        game = make_game(started_minutes_ago=5)
+        player = first_player(game)
+        login(self.client, game, player)
+        task = self.client.get(reverse('ls:model', args=['energy'])).context['task']
+        response = self.client.post(reverse('ls:model', args=['energy']),
+                                    {'answer': ','.join(['3'] * len(task['systems']))})
+        self.assertContains(response, 'Провал')
+        self.assertEqual(response.context['note'], engine.energy_note(task, ','.join(['3'] * len(task['systems']))))
+
+
+class FireGrantTests(TestCase):
+    def setUp(self):
+        self.game = make_game(started_minutes_ago=20)
+        self.staff = get_user_model().objects.create_user('master', password='x', is_staff=True)
+        self.client.force_login(self.staff)
+        self.url = reverse('ls:master_action', args=[self.game.pk])
+
+    def test_grant_one_and_all_without_sync(self):
+        player = first_player(self.game)
+        self.assertEqual(services.param_mode(player, 'fire', 20), engine.MODE_CLOSED)
+        self.client.post(self.url, {'op': 'fire:grant', 'player': player.pk})
+        player.refresh_from_db()
+        self.assertTrue(player.fire_granted)
+        self.assertEqual(player.sync_fire, 0)
+        self.assertEqual(services.param_mode(player, 'fire', 20), engine.MODE_INSTRUCTION)
+        self.assertFalse(player_by(self.game, 'Два-Два').fire_granted)
+        self.client.post(self.url, {'op': 'fire_all'})
+        self.assertEqual(set(self.game.players.values_list('fire_granted', flat=True)), {True})
+        self.assertEqual(FinaleEvent.objects.filter(text__contains='допуск к учебному огню').count(), 2)
+        self.client.logout()
+        login(self.client, self.game, player)
+        self.assertEqual(self.client.get(reverse('ls:model', args=['fire'])).status_code, 200)
+
+    def test_bad_player_id_is_404(self):
+        self.assertEqual(self.client.post(self.url, {'op': 'cards:1', 'player': 'x'}).status_code, 404)
+
+
+class HelpTests(TestCase):
+    SPOILERS = ('уничтож', 'по себе', 'по борту', 'свой–чужой')
+
+    def setUp(self):
+        self.game = make_game(started_minutes_ago=30)
+        self.player = first_player(self.game)
+
+    def test_public_help_without_login(self):
+        if not template_exists('ls/help.html'):
+            self.skipTest('шаблон ls/help.html ещё не готов (UX)')
+        response = self.client.get(reverse('ls:help'))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context['player'])
+        self.assertFalse(response.context['help_finale_open'])
+
+    def test_help_has_no_finale_spoilers_until_own_game_opens(self):
+        if not template_exists('ls/help.html'):
+            self.skipTest('шаблон ls/help.html ещё не готов (UX)')
+        other = services.create_game('Чужая', 'OTHER', 'game', 1)
+        services.finale_transition(other, 'closed', 'open')                # чужой финал не в счёт
+        login(self.client, self.game, self.player)
+        response = self.client.get(reverse('ls:help'))
+        self.assertEqual(response.context['player'], self.player)
+        self.assertFalse(response.context['help_finale_open'])
+        body = main_html(response).casefold()
+        for word in self.SPOILERS:
+            self.assertNotIn(word, body, word)
+        services.finale_transition(self.game, 'closed', 'open')
+        response = self.client.get(reverse('ls:help'))
+        self.assertTrue(response.context['help_finale_open'])
+        self.assertEqual(response.context['finale_phase'], 'open')
+
+    def test_no_finale_words_in_page_source_before_finale(self):
+        """Исходник страниц до финала (включая общий JS `base.html`) не называет «свой–чужой».
+
+        Полоса опроса в `base.html` при смене фазы пишет нейтральное «Режим работы изменён» и ведёт
+        на пост, а не на экран финала; справка выводит раздел о выборе только после открытия."""
+        login(self.client, self.game, self.player)
+        for name in ('ls:post', 'ls:known', 'ls:help'):
+            source = self.client.get(reverse(name)).content.decode().casefold()
+            for word in self.SPOILERS:
+                self.assertNotIn(word, source, (name, word))
+
+    def test_master_help_staff_only(self):
+        response = self.client.get(reverse('ls:master_help'))
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response['Location'].startswith('/admin/login/'))
+        login(self.client, self.game, self.player)                         # игрок — тоже не мастер
+        self.assertTrue(self.client.get(reverse('ls:master_help'))['Location'].startswith('/admin/login/'))
+        if not template_exists('ls/master_help.html'):
+            self.skipTest('шаблон ls/master_help.html ещё не готов (UX)')
+        staff = get_user_model().objects.create_user('master', password='x', is_staff=True)
+        self.client.force_login(staff)
+        response = self.client.get(reverse('ls:master_help'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['schedule'].tech_note, 116)

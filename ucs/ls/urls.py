@@ -1,20 +1,27 @@
 from django.urls import path
 
-from . import views
+from . import live, views
 
 app_name = 'ls'
 
 urlpatterns = [
     path('', views.login_view, name='login'),
     path('logout/', views.logout_view, name='logout'),
+    path('help/', views.help_view, name='help'),
     path('post/', views.post, name='post'),
+    path('post/state/', views.post_state, name='post_state'),
     path('post/model/<str:param>/', views.model, name='model'),
     path('post/codes/', views.codes, name='codes'),
     path('post/cards/', views.cards, name='cards'),
     path('post/known/', views.known, name='known'),
+    path('post/finale/', views.finale, name='finale'),
+    path('post/finale/state/', views.finale_state, name='finale_state'),
+    path('post/live/', live.player_state, name='live_state'),
     path('radio/', views.radio, name='radio'),
     path('master/', views.master_index, name='master_index'),
+    path('master/help/', views.master_help, name='master_help'),
     path('master/<int:game_id>/', views.master_game, name='master_game'),
     path('master/<int:game_id>/action/', views.master_action, name='master_action'),
     path('master/<int:game_id>/player/<int:player_id>/', views.master_player, name='master_player'),
+    path('master/<int:game_id>/finale/', views.master_finale, name='master_finale'),
 ]

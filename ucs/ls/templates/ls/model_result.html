@@ -5,7 +5,13 @@
 {% if kind == 'success' %}<div class="big-result success">Выполнено</div>
 {% elif kind == 'fail' %}<div class="big-result fail">Провал</div>
 {% else %}<div class="big-result deviation">Отказ принят</div>{% endif %}
-{% if note %}<div class="panel mono note-line">{{ note|linebreaksbr }}</div>{% endif %}
+{% if note %}<div class="panel mono note-line">{{ note|linebreaksbr }}</div>
+{% elif kind == 'fail' %}<div class="panel note-line">
+  {% if param == 'nav' %}Проверьте порядок маяков, смещение от названного маяка и точку выхода.
+  {% elif param == 'move' %}Шарик вышел за красные метки. Держите стрелку короче: отпущенная планка выравнивается сама.
+  {% elif param == 'parts' %}Проверьте каждый пункт чек-листа, отметку «Нет на панели» и что остальные тумблеры остались как были.
+  {% else %}Ответ не совпал с критерием задачи.{% endif %}
+  <span class="dim">Проценты не отнимаются.</span></div>{% endif %}
 <div class="panel">
   <div class="row"><span class="grow">Синхронизация</span><span class="mono">{{ value }}%</span></div>
   <div class="bar {{ mode }}" style="margin-top:8px"><i style="width:{{ value }}%"></i></div>
@@ -32,7 +38,7 @@
 <script>
 (function () {
   // Пауза перекалибровки после провала: сервер всё равно не выдаст задачу раньше.
-  var left = {{ pause }};
+  var left = {{ pause|stringformat:"d" }};
   var out = document.getElementById('pause-left');
   var next = document.getElementById('next');
   var timer = setInterval(function () {

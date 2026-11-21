@@ -2,15 +2,16 @@
 {% block title %}Вход · Потеряно соединение со спутниками{% endblock %}
 {% block content %}
 <h2>Вход на пост</h2>
-<form method="post" class="panel" style="max-width:420px">
+<form method="post" class="panel" style="max-width:440px">
   {% csrf_token %}
-  {% if error %}<p style="color:var(--warn)">{{ error }}</p>{% endif %}
+  {% if error %}<p class="warn-text" role="alert">{{ error }} Проверьте код и позывной; не выходит — поднимите руку.</p>{% endif %}
   <label class="field">Код сеанса
-    <input type="text" name="code" value="{{ code }}" autocomplete="off" autocapitalize="off" required>
+    <input type="text" name="code" value="{{ code }}" autocomplete="off" autocapitalize="off" spellcheck="false" required>
   </label>
-  <label class="field">Позывной
-    <input type="text" name="callsign" autocomplete="off" required>
+  <label class="field">Позывной — через дефис, например «Один-Один»
+    <input type="text" name="callsign" autocomplete="off" spellcheck="false" required>
   </label>
-  <button class="primary">Войти</button>
+  <button class="primary" style="width:100%">Войти</button>
 </form>
+{% url 'ls:help' as help_url %}{% if help_url %}<p><a class="btn" href="{{ help_url }}">Справка: как устроен пост и безопасность</a></p>{% endif %}
 {% endblock %}

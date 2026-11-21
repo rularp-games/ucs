@@ -1,67 +1,116 @@
 {% extends "ls/base.html" %}
-{% load ls_extras %}
+{% load ls_extras ls_ux %}
 {% block title %}Пост · {{ player.callsign }}{% endblock %}
 {% block content %}
 {% include 'ls/_dark_tokens.html' %}
-<div class="panel">
-  <div class="row">
-    <div class="grow">
-      <div class="mono dim">Позывной</div>
-      <div style="font-size:26px;font-weight:600">{{ player.callsign }}</div>
-      <div class="dim">{{ player.flight.name }}</div>
-    </div>
-    <div class="center">
-      {% symbol_icon player.symbol 56 %}
-      <div class="mono dim">{{ player.symbol|symbol_name }}</div>
-    </div>
-  </div>
-  {% if not started %}<p class="mono" style="color:var(--accent);margin-bottom:0">Ожидание сеанса</p>{% endif %}
-</div>
-
-<h2>Параметры</h2>
-<div class="panel params">
-  {% for p in params %}
-  <div class="param">
-    <div>
-      <span class="name">{{ p.title }}</span>
-      <span class="dim mono">{{ p.value }}%</span>
-    </div>
-    <div>
-      {% if p.mode == 'closed' %}<span class="tag closed">закрыто</span>
-      {% elif p.mode == 'auto' %}<a class="tag auto" href="{% url 'ls:model' p.key %}">автоматика</a>
-      {% else %}<a class="btn" href="{% url 'ls:model' p.key %}">{{ p.model }}</a>{% endif %}
-    </div>
-    <div class="bar {{ p.mode }}"><i style="width: {% if p.mode == 'closed' %}0{% else %}{{ p.value }}{% endif %}%"></i></div>
-  </div>
-  {% endfor %}
-</div>
-
-{% if summaries %}
-<h2>Сводки</h2>
-{% for s in summaries %}<div class="panel protocol">{{ s.text }}</div>{% endfor %}
+{% ux_works params player as works %}
+{% if unseen %}
+<p class="leak mono"><span>{{ leak_message }}</span> <a class="btn small" href="{% url 'ls:known' %}#new">Журнал</a></p>
 {% endif %}
 
-<h2>Ресурсы</h2>
-<div class="panel">
-  <div class="row">
-    <div class="grow">Карты сопротивления: <strong class="mono" style="font-size:20px">{{ player.cards }}</strong></div>
-    {% if player.radio_level >= 2 %}<span class="tag open">рация работает и на посту</span>
-    {% elif player.radio_level == 1 %}<span class="tag open">рация</span>{% endif %}
+<div class="panel ident">
+  <div class="grow">
+    <div class="callsign">{{ player.callsign }}</div>
+    <div class="dim">{{ player.flight.name }}</div>
   </div>
-  <p class="row" style="margin-bottom:0">
-    <a class="btn" href="{% url 'ls:codes' %}">Коды</a>
+  <div class="center sym-box">
+    {% symbol_icon player.symbol 44 %}
+    <div class="mono dim">{{ player.symbol|symbol_name }}</div>
+  </div>
+</div>
+
+{% if waiting or not started %}
+<div class="panel next wait">
+  <div class="next-title">Ожидание сеанса</div>
+  <p>Работы откроются, когда мастер начнёт сеанс. Страница обновится сама.</p>
+  {% url 'ls:help' as help_url %}{% if help_url %}<p style="margin-bottom:0"><a class="btn" href="{{ help_url }}">Справка: как устроен пост</a></p>{% endif %}
+</div>
+{% else %}
+<div class="panel next">
+  {% if works.next %}
+  <div class="mono dim">Следующая операция</div>
+  <a class="btn primary go" href="{% url 'ls:model' works.next.key %}">
+    <span>{{ works.next.title }} · {{ works.next.model }}</span><span class="pct">{{ works.next.value }}%</span>
+  </a>
+  {% if works.open|length > 1 %}<p class="dim" style="margin:8px 0 0">Можно выбрать любую открытую работу ниже — порядок не важен.</p>{% endif %}
+  {% elif works.all_capped %}
+  <div class="next-title">Предел этапа</div>
+  <p style="margin-bottom:0">Открытые работы дошли до предела калибровки. Предел поднимется со временем сеанса; повторять задачи сейчас не нужно.</p>
+  {% else %}
+  <div class="next-title">Операций нет</div>
+  <p style="margin-bottom:0">Открытые работы выполняет автоматика.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+<h2>Калибровка модуля</h2>
+<div class="panel works">
+  {% for p in works.open %}
+  <a class="work{% if p.capped %} capped{% endif %}{% if waiting or not started %} off{% endif %}" href="{% url 'ls:model' p.key %}">
+    <span class="w-name">{{ p.title }}<span class="dim"> · {{ p.model }}</span></span>
+    <span class="w-val mono">{% if p.capped %}<span class="tag">предел этапа</span> {% endif %}{{ p.value }}%</span>
+    <span class="bar {{ p.mode }}"><i style="width:{{ p.value }}%"></i></span>
+  </a>
+  {% endfor %}
+  {% for p in works.auto %}
+  <a class="work auto" href="{% url 'ls:model' p.key %}">
+    <span class="w-name">{{ p.title }}<span class="dim"> · {{ p.model }}</span></span>
+    <span class="w-val"><span class="tag auto">автоматика</span></span>
+    <span class="bar auto"><i style="width:100%"></i></span>
+  </a>
+  {% endfor %}
+  {% if works.closed %}
+  <p class="closed-line dim">Откроются позже: {% for p in works.closed %}{{ p.title }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+  {% endif %}
+</div>
+
+{% if tech_note %}
+<div class="panel protocol">Ручное окно временное. При восстановлении вернётся назначенный курс. Внешний канал закрыт.
+  Копирование и перенос сознания недоступны. Пуск требует личного подтверждения. До разрешения его можно
+  отозвать. Подтверждённые команды разрешаются одним залпом. Отсутствие команды не означает пуск.</div>
+{% endif %}
+
+<div class="panel res">
+  <div class="res-line">
+    <span>Карты сопротивления: <strong class="mono">{{ player.cards }}</strong></span>
+    {% if player.radio_level >= 2 %}<span class="tag open">рация и на посту</span>
+    {% elif player.radio_level == 1 %}<span class="tag open">эфир</span>{% endif %}
+  </div>
+  <div class="res-links">
+    <a class="btn" href="{% url 'ls:codes' %}">Ввести код</a>
     <a class="btn" href="{% url 'ls:cards' %}">Карты</a>
-    <a class="btn" href="{% url 'ls:known' %}">Что я знаю</a>
-    <a class="btn" href="{% url 'ls:known' %}#self">Ваши первые воспоминания</a>
-    {% if has_radio %}<a class="btn" href="{% url 'ls:radio' %}">Эфир</a>{% endif %}
-  </p>
+  </div>
+  <p class="mono dim evade-line">Манёвр «Уклонение»: условие — Движение и Питание от {{ evade_sync }}%. Допуск: {% if evade %}есть{% else %}нет{% endif %}.</p>
 </div>
 {% endblock %}
-{% block script %}
-<script>
-// Пост сам не обновляется, поэтому раз в 15 секунд перезагружаем его: так на нём появляются жетоны.
-setInterval(function () {
-  if (!document.hidden) location.reload();
-}, 15000);
-</script>
+{% block style %}
+  .leak { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; padding: 6px 12px;
+    border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 3px; background: var(--panel);
+    color: var(--warn-ink); font-size: 14px; }
+  .leak span { flex: 1 1 200px; }
+  .ident { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+  .ident .callsign { font-size: 24px; font-weight: 600; line-height: 1.2; }
+  .sym-box svg { display: block; margin: 0 auto; }
+  .next { border-color: var(--accent); }
+  .next.wait { border-color: var(--line-strong); }
+  .next-title { font: 600 18px ui-monospace, monospace; color: var(--accent); margin-bottom: 6px; }
+  .next p { margin: 0 0 8px; }
+  .next .go { display: flex; width: 100%; justify-content: space-between; gap: 12px; min-height: 56px; margin-top: 6px;
+    font-size: 17px; text-align: left; }
+  .next .go .pct { color: var(--dim); }
+  .works { padding: 6px 12px; }
+  .work { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; min-height: 56px;
+    padding: 8px 4px; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); }
+  .work:hover .w-name { color: var(--accent); }
+  .work .w-name { font-weight: 600; }
+  .work .w-name::after { content: ' ›'; color: var(--dim); }
+  .work .bar { grid-column: 1 / -1; }
+  .work.capped .w-name, .work.auto .w-name { font-weight: 500; }
+  .work.off { pointer-events: none; opacity: .5; }
+  .work.off .w-name::after { content: ''; }
+  .closed-line { margin: 6px 4px 4px; font-size: 14px; }
+  .res { display: grid; gap: 10px; }
+  .res-line { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .res-links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .evade-line { margin: 0; font-size: 13px; }
 {% endblock %}

@@ -8,7 +8,8 @@
   <label class="field">Сообщение
     <textarea name="text" rows="2" maxlength="500" id="text"></textarea>
   </label>
-  <button class="primary">Отправить</button>
+  <p class="row" style="margin:0"><button class="primary">Отправить</button>
+    <span class="dim" style="font-size:14px">Сообщение видят все борта с эфиром. Лента обновляется сама, пока поле пустое.</span></p>
 </form>
 <div class="protocol">
   {% for m in items %}
@@ -21,9 +22,11 @@
 {% endblock %}
 {% block script %}
 <script>
-// Эфир обновляется сам, пока игрок ничего не печатает.
+// Эфир обновляется сам, пока игрок ничего не печатает и поле не в фокусе: клавиатура не пропадает.
 setInterval(function () {
-  if (!document.getElementById('text').value) location.reload();
+  var t = document.getElementById('text');
+  if (document.hidden || t.value || document.activeElement === t) return;
+  location.reload();
 }, 15000);
 </script>
 {% endblock %}

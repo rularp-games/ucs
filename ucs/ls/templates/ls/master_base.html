@@ -1,6 +1,11 @@
 {% extends "ls/base.html" %}
 {% block nav %}
-  <a href="{% url 'ls:master_index' %}">Игры</a>
+  {% url 'ls:master_help' as master_help_url %}
+  <a href="{% url 'ls:master_index' %}"{% if active == 'master_index' %} class="on"{% endif %}>Игры</a>
+  {% if master_help_url %}<a href="{{ master_help_url }}"{% if active == 'master_help' %} class="on"{% endif %}>Справка мастера</a>{% endif %}
   <a href="{% url 'admin:index' %}">Админка</a>
 {% endblock %}
+{% block live %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block livescript %}{% endblock %}
 {% block mainclass %}wide{% endblock %}

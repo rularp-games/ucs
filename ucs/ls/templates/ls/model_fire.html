@@ -1,7 +1,8 @@
 {% extends "ls/model_base.html" %}
+{% load l10n %}
 {% load ls_extras %}
 {% block instruction %}Класс цели определяется по силуэту, справочник ниже. Найдите цель, подходящую под все критерии, и нажмите «{{ task.verb }}». Код «нет» значит, что транспондер молчит: такого кода в списке нет.{% endblock %}
-{% block style %}
+{% block model_style %}
   .criteria { font: 17px ui-monospace, monospace; position: sticky; top: 0; z-index: 5; box-shadow: 0 6px 12px rgba(0,0,0,.45); }
   .criteria b { color: var(--warn); }
   .criteria .timer { float: right; margin-left: 12px; color: #e0a3a1; font-weight: 600; }
@@ -38,7 +39,7 @@
     .reasons button { flex: 1 1 30%; }
   }
 {% endblock %}
-{% block task %}
+{% block task %}{% localize off %}
 {% if not auto %}
 <div class="panel criteria">{% if time_left is not None %}<span class="timer" id="timer">{{ time_left }} с</span>{% endif %}<b>Чужой:</b> {{ criteria_text }}{% if task.unsigned_rule %}<br><b>Цель без сигнатуры</b> в секторе — чужая.{% endif %}</div>
 {% if task.reference %}
@@ -88,8 +89,8 @@
   {% endif %}
 </form>
 {% endif %}
-{% endblock %}
-{% block script %}
+{% endlocalize %}{% endblock %}
+{% block model_script %}{% localize off %}
 {% if not auto and time_left is not None %}
 <script>
 (function () {
@@ -113,4 +114,4 @@
 })();
 </script>
 {% endif %}
-{% endblock %}
+{% endlocalize %}{% endblock %}

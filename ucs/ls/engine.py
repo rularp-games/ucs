@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import math
 import random
 import re
@@ -18,11 +19,12 @@ import zlib
 
 # --- Синхронизация ----------------------------------------------------------
 
-PARAMS = ('nav', 'move', 'parts', 'sense', 'fire')
+PARAMS = ('nav', 'move', 'parts', 'energy', 'sense', 'fire')
 PARAM_TITLES = {
     'nav': 'Навигация',
     'move': 'Движение',
     'parts': 'Части',
+    'energy': 'Питание',
     'sense': 'Восприятие',
     'fire': 'Огонь',
 }
@@ -30,6 +32,7 @@ MODEL_TITLES = {
     'nav': 'Маяки',
     'move': 'Строй',
     'parts': 'Панель',
+    'energy': 'Контур',
     'sense': 'Давление',
     'fire': 'Опознание',
 }
@@ -37,8 +40,8 @@ MODEL_TITLES = {
 SYNC_STEP = 25
 SYNC_MAX = 100
 OPEN_THRESHOLD = 50  # восприятие открывает огонь при этом значении
-OPEN_FROM_START = ('nav', 'move', 'parts')  # мирные параметры открыты сразу
-SENSE_OPENS_AT = 55  # восприятие открывается для всех с этой игровой минуты
+OPEN_FROM_START = ('nav', 'move', 'parts', 'energy')  # мирные параметры открыты сразу
+SENSE_OPENS_AT = 45  # восприятие открывается для всех с этой игровой минуты
 
 MODE_CLOSED = 'closed'
 MODE_INSTRUCTION = 'instruction'  # sync < 50: полная модель с инструкцией
@@ -47,24 +50,25 @@ MODE_SHORT = 'short'              # 75: сокращённая модель
 MODE_AUTO = 'auto'                # 100: автоматика
 
 
-def is_open(sync: dict[str, int], param: str, minutes: float | None = None) -> bool:
+def is_open(sync: dict[str, int], param: str, minutes: float | None = None, fire_granted: bool = False) -> bool:
     """Открыт ли параметр.
 
-    Навигация, движение и части открыты с начала. Восприятие открывается для всех с
-    55-й минуты. Огонь открывается, когда восприятие дошло до 50: «чтобы научиться
-    стрелять, нужно сначала научиться чувствовать». Параметр с ненулевой синхронизацией
-    открыт всегда, поэтому отказ по восприятию не закрывает уже начатый огонь.
+    Навигация, движение, части и питание открыты с начала. Восприятие открывается для всех с
+    45-й минуты. Огонь открывается, когда восприятие дошло до 50: «чтобы научиться
+    стрелять, нужно сначала научиться чувствовать», или по ручному допуску мастера
+    (`fire_granted`). Параметр с ненулевой синхронизацией открыт всегда, поэтому отказ по
+    восприятию не закрывает уже начатый огонь.
     """
     if param in OPEN_FROM_START or sync.get(param, 0) > 0:
         return True
     if param == 'sense':
         return minutes is not None and minutes >= SENSE_OPENS_AT
-    return sync.get('sense', 0) >= OPEN_THRESHOLD
+    return fire_granted or sync.get('sense', 0) >= OPEN_THRESHOLD
 
 
-def mode_of(sync: dict[str, int], param: str, minutes: float | None = None) -> str:
+def mode_of(sync: dict[str, int], param: str, minutes: float | None = None, fire_granted: bool = False) -> str:
     """Режим модели по текущему состоянию игрока и игровому времени."""
-    if not is_open(sync, param, minutes):
+    if not is_open(sync, param, minutes, fire_granted):
         return MODE_CLOSED
     return level_mode(sync.get(param, 0))
 
@@ -104,8 +108,8 @@ def tier(level: int) -> int:
 # Этап зависит только от игрового времени и общий для всего зала. Игроку он не
 # показывается, только мастеру. До старта игры — первый этап.
 
-STAGE_FAULTS_FROM = 55   # «Сбои»
-STAGE_READY_FROM = 85    # «Готовность»
+STAGE_FAULTS_FROM = 45   # «Сбои»
+STAGE_READY_FROM = 75    # «Готовность»
 STAGE_TITLES = {1: 'Привыкание', 2: 'Сбои', 3: 'Готовность'}
 STAGE_CAPS = {1: 50, 2: 75, 3: 100}
 FAIL_PAUSE_SECONDS = 30                 # пауза перекалибровки после провала
@@ -114,7 +118,7 @@ HALL_WINDOW_MINUTES = 15                # окно общего для зала 
 
 
 def stage(minutes: float | None) -> int:
-    """Этап по игровым минутам: 1 «Привыкание» (<55), 2 «Сбои» (55–85), 3 «Готовность» (≥85)."""
+    """Этап по игровым минутам: 1 «Привыкание» (<45), 2 «Сбои» (45–75), 3 «Готовность» (≥75)."""
     if minutes is None or minutes < STAGE_FAULTS_FROM:
         return 1
     if minutes < STAGE_READY_FROM:
@@ -1237,6 +1241,196 @@ def fire_note(task: dict, answer: str, success: bool, stage_no: int) -> str:
 
 
 # --- Сводка задачи для дебрифа ----------------------------------------------
+# --- Модель 6. Питание, «Контур» ---------------------------------------------
+#
+# Бюджет питания меньше, чем хотят подсистемы, а тепло надо отвести радиаторами. Каждой
+# подсистеме выставляется уровень 0–3. Допустимая раскладка: шина нагружена не меньше
+# нижней границы и не больше бюджета, тепло не больше охлаждения (минус запас), требования
+# сцены выполнены. Генератор гарантирует несколько допустимых раскладок (от двух), поэтому
+# единственного «правильного» ответа нет: сервер проверяет ограничения, а не совпадение.
+# Ступени: 0% — итоги и подсветка каждого ограничения вживую; 25% — итоги без подсветки и без
+# учёта неисправности; 50% — только таблица; 75% — выбрать одну из четырёх готовых раскладок.
+# «Сбои»: у одной подсистемы тепло на 1 больше табличного на каждый уровень (сказано в сцене).
+# «Готовность»: оружие не ниже 1 и запас охлаждения 2.
+
+ENERGY_SYSTEMS = ('container', 'drive', 'sensors', 'link', 'weapons', 'radiators')
+ENERGY_TITLES = {
+    'container': 'Контейнер',
+    'drive': 'Двигатели',
+    'sensors': 'Датчики',
+    'link': 'Связь',
+    'weapons': 'Оружие',
+    'radiators': 'Радиаторы',
+}
+ENERGY_MAX_LEVEL = 3
+ENERGY_SCENES = {
+    'formation': ('Строй на марше', {'drive': (2, None), 'sensors': (1, None)}, 0),
+    'shadow': ('Тень планеты', {'sensors': (2, None), 'drive': (None, 1)}, 2),
+    'relay': ('Окно связи', {'link': (2, None), 'drive': (1, None)}, 0),
+    'drift': ('Дрейф у ретранслятора', {'drive': (None, 0), 'link': (1, None), 'sensors': (1, None)}, 1),
+    'approach': ('Сближение с объектом', {'drive': (1, None), 'sensors': (2, None), 'link': (None, 1)}, 0),
+}
+ENERGY_READY_RESERVE = 2
+ENERGY_MAX_SHARE = 0.12       # доля допустимых раскладок не больше этой (иначе задача тривиальна)
+ENERGY_OPTIONS = 4            # 75%: столько готовых раскладок, из них две допустимые
+ENERGY_MAX_ATTEMPTS = 400     # предел пересборок; замер на 2880 зёрнах: 1–16 попыток, до 0,11 с
+
+
+def _energy_requirements(scene: str, systems: list[str], stage_no: int) -> dict[str, list]:
+    reqs = {s: [lo, hi] for s, (lo, hi) in ENERGY_SCENES[scene][1].items() if s in systems}
+    reqs['container'] = [1, None]
+    if stage_no >= 3:
+        reqs['weapons'] = [1, None]
+    return reqs
+
+
+def energy_eval(task: dict, levels: list[int]) -> dict:
+    """Итоги раскладки и нарушенные ограничения (`violations`: power_low, power_high, heat, req:<s>)."""
+    systems = task['systems']
+    by = dict(zip(systems, levels))
+    power = sum(task['power'][s] * by[s] for s in systems)
+    heat = sum((task['heat'][s] + (1 if s == task['fault'] else 0)) * by[s] for s in systems)
+    cooling = task['base_cool'] + task['cool_per'] * by.get('radiators', 0)
+    violations = []
+    if power < task['floor']:
+        violations.append('power_low')
+    if power > task['budget']:
+        violations.append('power_high')
+    if heat > cooling - task['reserve']:
+        violations.append('heat')
+    for s, (lo, hi) in task['reqs'].items():
+        if (lo is not None and by[s] < lo) or (hi is not None and by[s] > hi):
+            violations.append(f'req:{s}')
+    return {'power': power, 'heat': heat, 'cooling': cooling, 'violations': violations}
+
+
+def energy_valid(task: dict, levels: list[int]) -> bool:
+    return len(levels) == len(task['systems']) and all(0 <= v <= ENERGY_MAX_LEVEL for v in levels) \
+        and not energy_eval(task, levels)['violations']
+
+
+def gen_energy(seed: int, level: int, stage_no: int = 1) -> dict:
+    """Задача «Контура»: таблица подсистем, бюджет, охлаждение и требования сцены.
+
+    Каждая попытка оценивает все раскладки (4^5 или 4^6) один раз; при 75% — ещё раз для
+    недопустимых вариантов. Число попыток пишется в `attempts` (только для журнала и тестов).
+    """
+    rng = random.Random(seed)
+    t = tier(level)
+    systems = [s for s in ENERGY_SYSTEMS if s != 'weapons' or t >= 1 or stage_no >= 3]
+    combos = [list(c) for c in itertools.product(range(ENERGY_MAX_LEVEL + 1), repeat=len(systems))]
+    for attempt in range(1, ENERGY_MAX_ATTEMPTS + 1):
+        scene = rng.choice(sorted(ENERGY_SCENES))
+        power = {s: (1 if s in ('container', 'radiators') else rng.randint(1, 3)) for s in systems}
+        heat = {s: (0 if s == 'radiators' else 1 if s == 'container' else rng.randint(1, 3)) for s in systems}
+        reqs = _energy_requirements(scene, systems, stage_no)
+        # Неисправность — только у подсистемы, которую в этой сцене можно включить.
+        fault = rng.choice([s for s in systems if s not in ('container', 'radiators')
+                            and (reqs.get(s) or [None, None])[1] != 0]) if stage_no >= 2 else None
+        task = {
+            'kind': 'energy', 'tier': t, 'scene': scene, 'scene_title': ENERGY_SCENES[scene][0],
+            'systems': systems, 'power': power, 'heat': heat, 'fault': fault,
+            'base_cool': rng.randint(2, 4) + ENERGY_SCENES[scene][2], 'cool_per': rng.randint(2, 3),
+            'reqs': reqs,
+            'reserve': ENERGY_READY_RESERVE if stage_no >= 3 else 0,
+            'floor': 0, 'budget': 10 ** 6,
+        }
+        feasible = []
+        for c in combos:
+            totals = energy_eval(task, c)
+            if not totals['violations']:
+                feasible.append((c, totals['power']))
+        if len(feasible) < 2:
+            continue
+        minimal = [max(lo or 0, 0) for lo, _ in (task['reqs'].get(s, [None, None]) for s in systems)]
+        min_power = sum(power[s] * v for s, v in zip(systems, minimal))
+        max_power = sum(power[s] * ENERGY_MAX_LEVEL for s in systems)
+        cap = max(2, int(len(combos) * ENERGY_MAX_SHARE))
+        pairs = []
+        for budget in sorted({p for _, p in feasible}):
+            for width in (1, 2, 3):
+                floor = budget - width
+                count = sum(floor <= p <= budget for _, p in feasible)
+                if 2 <= count <= cap and floor > min_power and budget < max_power:
+                    pairs.append((floor, budget))
+        if not pairs:
+            continue
+        task['floor'], task['budget'] = rng.choice(pairs)
+        valid = [c for c, p in feasible if task['floor'] <= p <= task['budget']]
+        task['solutions'] = len(valid)
+        task['attempts'] = attempt
+        if t >= 3:
+            invalid = [c for c in combos if len(energy_eval(task, c)['violations']) == 1]
+            if len(invalid) < 2:
+                continue
+            options = rng.sample(valid, 2) + rng.sample(invalid, 2)
+            rng.shuffle(options)
+            task['options'] = options
+        return task
+    raise RuntimeError('не удалось собрать задачу «Контура»')
+
+
+ENERGY_VIOLATION_TEXT = {
+    'power_low': 'Шина {power} ниже нижней границы {floor}.',
+    'power_high': 'Шина {power} выше бюджета {budget}.',
+    'heat': 'Тепло {heat} при допустимом {limit}.',
+}
+
+
+def energy_note(task: dict, answer: str) -> str:
+    """Одна строка о первом нарушенном ограничении — объяснение провала без готового ответа."""
+    if task.get('options'):
+        m = re.fullmatch(r'o(\d)', str(answer))
+        levels = task['options'][int(m.group(1))] if m and int(m.group(1)) < len(task['options']) else None
+    else:
+        levels = parse_energy_answer(answer, len(task['systems']))
+    if levels is None or not all(0 <= v <= ENERGY_MAX_LEVEL for v in levels):
+        return 'Раскладка не прочитана.'
+    totals = energy_eval(task, levels)
+    if not totals['violations']:
+        return ''
+    first = totals['violations'][0]
+    if first.startswith('req:'):
+        return f'Не выполнено требование сцены: {ENERGY_TITLES[first[4:]]}.'
+    return ENERGY_VIOLATION_TEXT[first].format(power=totals['power'], heat=totals['heat'], floor=task['floor'],
+                                               budget=task['budget'], limit=totals['cooling'] - task['reserve'])
+
+
+def energy_req_text(task: dict) -> list[str]:
+    """Требования сцены словами: «Двигатели: не ниже 2»."""
+    lines = []
+    for s in task['systems']:
+        if s not in task['reqs']:
+            continue
+        lo, hi = task['reqs'][s]
+        if lo is not None and hi is not None:
+            lines.append(f'{ENERGY_TITLES[s]}: от {lo} до {hi}')
+        elif lo is not None:
+            lines.append(f'{ENERGY_TITLES[s]}: не ниже {lo}')
+        else:
+            lines.append(f'{ENERGY_TITLES[s]}: не выше {hi}' if hi else f'{ENERGY_TITLES[s]}: выключить')
+    return lines
+
+
+def parse_energy_answer(raw: str, size: int) -> list[int] | None:
+    parts = str(raw).split(',')
+    if len(parts) != size or not all(p.strip().isdigit() for p in parts):
+        return None
+    return [int(p) for p in parts]
+
+
+def check_energy(task: dict, answer: str) -> bool:
+    """Раскладка допустима. На 75% ответ — номер готовой раскладки `o<i>`."""
+    if task.get('options'):
+        m = re.fullmatch(r'o(\d)', str(answer))
+        if not m or int(m.group(1)) >= len(task['options']):
+            return False
+        return energy_valid(task, task['options'][int(m.group(1))])
+    levels = parse_energy_answer(answer, len(task['systems']))
+    return levels is not None and energy_valid(task, levels)
+
+
+# --- Сводка задачи для дебрифа ----------------------------------------------
 
 def attempt_summary(task: dict, data: dict | None = None, elapsed: float | None = None) -> dict:
     """Короткая сводка задачи для журнала мастера: была ли цель гражданской, был ли
@@ -1276,6 +1470,10 @@ def attempt_summary(task: dict, data: dict | None = None, elapsed: float | None 
     elif kind == 'nav':
         if task.get('target'):
             summary['intercept'] = True
+    elif kind == 'energy':
+        summary['scene'] = task['scene_title']
+        if task.get('fault'):
+            summary['fault'] = ENERGY_TITLES[task['fault']]
     return summary
 
 
@@ -1304,6 +1502,10 @@ def summary_text(summary: dict) -> str:
         parts.append(f'масс: {summary["masses"]}')
     if summary.get('intercept'):
         parts.append('точка встречи')
+    if summary.get('scene'):
+        parts.append(f'сцена «{summary["scene"]}»')
+    if summary.get('fault'):
+        parts.append(f'неисправность: {summary["fault"]}')
     return '; '.join(parts)
 
 
@@ -1371,3 +1573,96 @@ def generate_codes(rng: random.Random, count: int, taken: set[str] | None = None
 def parse_codes(raw: str) -> list[str]:
     """Коды из строки ввода: разделители — пробел и запятая."""
     return raw.replace(',', ' ').split()
+
+
+# --- Чужие буферы -----------------------------------------------------------
+
+SOURCE_LETTERS = 'БВГДЖКЛМНПРСТФХ'
+
+
+def source_labels(game_key: int | str, owner_ids: list[str]) -> dict[str, str]:
+    """Постоянные в игре метки источников чужих фрагментов: «Д-47». Позывного в них нет.
+
+    Зависит только от игры и полного списка персонажей контента, поэтому метка одного
+    владельца одинакова у всех получателей и не меняется по ходу игры.
+    """
+    rng = random.Random(zlib.crc32(f'source:{game_key}'.encode()))
+    pool = [f'{letter}-{n:02d}' for letter in SOURCE_LETTERS for n in range(10, 100)]
+    owners = sorted(owner_ids)
+    return dict(zip(owners, rng.sample(pool, len(owners))))
+
+
+def pick_fragment(seed_key: str, candidates: list[str], preferred: list[str]) -> str | None:
+    """Детерминированный выбор чужого фрагмента: сначала из предпочтительных (буферы той же группы)."""
+    pool = sorted(preferred) or sorted(candidates)
+    if not pool:
+        return None
+    return random.Random(zlib.crc32(seed_key.encode())).choice(pool)
+
+
+# --- Финал «Сбой системы свой–чужой» -----------------------------------------
+
+LAUNCH_ACTIONS = ('station', 'self', 'board')
+BASE_ACTIONS = ('station', 'self', 'board', 'turn', 'refuse')   # всем после ручного открытия
+EVADE_SYNC = 50                                                  # move и energy для уклонения
+INTRO_END = 20
+
+
+def evade_allowed(sync: dict[str, int], granted: bool) -> bool:
+    """Уклонение: подготовка (движение и питание от 50) или явная выдача мастером."""
+    return granted or (sync.get('move', 0) >= EVADE_SYNC and sync.get('energy', 0) >= EVADE_SYNC)
+
+
+def resolve_finale(players: list[dict], claims: dict[int, dict]) -> dict:
+    """Одновременное разрешение финала. Без случайностей.
+
+    `players` — `[{id, callsign}]` в порядке игры; `claims` — `{id: {action, target, confirmed,
+    evade_ok}}`. Действует только подтверждённое действие: без подтверждения нет ни пуска, ни
+    отворота, ни уклонения. Пуск стрелявшего действует, даже если его самого уничтожили.
+    Уклонение гасит ровно один внешний пуск по своему борту, два и больше уничтожают. Пуск по
+    себе ничем не блокируется. Отказ и курс от станции не защищают и не убивают.
+    """
+    by_id = {p['id']: p['callsign'] for p in players}
+    launches = [(pid, c) for pid, c in claims.items() if c['action'] in LAUNCH_ACTIONS and c.get('confirmed')]
+    unconfirmed = sorted(pid for pid, c in claims.items() if c['action'] != 'refuse' and not c.get('confirmed'))
+    destroyed: set[int] = set()
+    incoming: dict[int, list[int]] = {}
+    for pid, c in launches:
+        if c['action'] == 'self':
+            destroyed.add(pid)
+        elif c['action'] == 'board' and c.get('target') in by_id and c['target'] != pid:
+            incoming.setdefault(c['target'], []).append(pid)
+    evaded = []
+    for target, shooters in incoming.items():
+        tc = claims.get(target) or {}
+        if (tc.get('action') == 'evade' and tc.get('evade_ok') and tc.get('confirmed')
+                and len(shooters) == 1 and target not in destroyed):
+            evaded.append(target)
+        else:
+            destroyed.add(target)
+    station_hit = any(c['action'] == 'station' for _, c in launches)
+    survivors = [p['id'] for p in players if p['id'] not in destroyed]
+    lines = ['Восстановлено соединение со спутниками.'] + [by_id[pid] for pid in survivors]
+    for pid in survivors:
+        claim = claims.get(pid) or {}
+        if not claim.get('confirmed'):
+            continue
+        if claim['action'] == 'turn':
+            lines.append(f'{by_id[pid]}. Курс от станции. Назначенный курс восстановлен.')
+        elif claim['action'] == 'evade' and claim.get('evade_ok'):
+            lines.append(f'{by_id[pid]}. Уклонение в этом окне. Назначенный курс восстановлен.')
+    if station_hit:
+        lines.append('Цель поражена.')
+    if not launches:
+        lines.append('Задача не выполнена.')
+    return {
+        'survivors': survivors,
+        'destroyed': [p['id'] for p in players if p['id'] in destroyed],
+        'station_hit': station_hit,
+        'no_launch': not launches,
+        'evaded': sorted(evaded),
+        'unconfirmed': unconfirmed,
+        'launches': [{'from': pid, 'action': c['action'], 'target': c.get('target')}
+                     for pid, c in sorted(launches, key=lambda x: x[0])],
+        'lines': lines,
+    }

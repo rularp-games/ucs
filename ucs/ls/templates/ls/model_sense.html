@@ -1,9 +1,10 @@
 {% extends "ls/model_base.html" %}
+{% load l10n %}
 {% block instruction %}Масса не видна, но звёзды за ней расступаются: вокруг неё пустота, а по краю пустоты звёзды ярче, кольцом. Найдите пустоту с кольцом и нажмите в её центр.{% if glow %} Край экрана светится с той стороны, откуда давление.{% endif %}{% endblock %}
-{% block style %}
+{% block model_style %}
   .fieldwrap { max-width: 640px; }
   .sky { width: 100%; height: auto; display: block; background: #070b11; border: 1px solid var(--line); border-radius: 4px; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
-  .sky .grid { fill: none; stroke: #161f2d; stroke-width: 1; pointer-events: none; }
+  .sky .grid { fill: none; stroke: #263247; stroke-width: 1; pointer-events: none; }
   .sky .star { fill: #a9bbd3; pointer-events: none; }
   .sky .frame { transition: opacity .6s; }
   .sky .frame.off { opacity: 0; }
@@ -12,17 +13,23 @@
   .sky .tap-dot { fill: #e5cf8f; pointer-events: none; }
   .sky .glow { pointer-events: none; }
   .task-line { font-size: 18px; }
+  #answer-form button { min-width: 120px; }
+  @media (min-width: 900px) and (orientation: landscape) {
+    .fieldwrap { max-width: none; }
+    .sky { width: auto; max-width: 100%; max-height: calc(100vh - 120px); }
+  }
   @media (max-width: 600px) {
+    .fieldwrap { margin: 0 -8px; }
     .task-line { font-size: 16px; }
     #answer-form button { flex: 1 1 40%; }
     #progress { flex: 1 1 100%; text-align: center; }
   }
 {% endblock %}
-{% block task %}
+{% block task %}{% localize off %}
 {% if not auto %}
 <div class="panel task-line">
   <div class="mono">Учебное наблюдение.</div>
-  Источник скрыт. Положение определять не по изображению. Отметить, откуда приходит давление.
+  Источник скрыт: оптика его не видит. Отметить, откуда приходит давление, — по следу в звёздах.
   {% if task.motion %}<br><span class="dim">Два кадра. Отметить, где источник будет через два такта.</span>
   {% elif need > 1 %}<br><span class="dim">Источников давления: {{ need }}.</span>{% endif %}
   {% if task.flash %}<br><span class="dim">Поле видно {{ task.flash }} с.</span>{% endif %}
@@ -56,8 +63,8 @@
   <span class="mono dim" id="progress"></span>
 </form>
 {% endif %}
-{% endblock %}
-{% block script %}
+{% endlocalize %}{% endblock %}
+{% block model_script %}{% localize off %}
 {% if not auto %}
 <script>
 (function () {
@@ -115,4 +122,4 @@
 })();
 </script>
 {% endif %}
-{% endblock %}
+{% endlocalize %}{% endblock %}

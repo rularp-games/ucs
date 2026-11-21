@@ -1,48 +1,96 @@
 {% extends "ls/master_base.html" %}
-{% load ls_extras %}
+{% load ls_extras ls_ux %}
 {% block title %}Мастер · {{ game.title }}{% endblock %}
 {% block style %}
-  td form { margin: 0; display: inline-flex; gap: 2px; align-items: center; }
+  td form { margin: 0; display: inline-flex; gap: 4px; align-items: center; }
   .cellv { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .cellv .v { min-width: 3.2ch; text-align: center; }
-  .cellv .v.closed { color: var(--warn); }
+  .cellv .v.closed { color: var(--warn-ink); }
   .cellv .v.auto { color: var(--ok); }
+  .clock { display: grid; gap: 10px; }
+  .clock .now { font: 600 28px ui-monospace, monospace; }
+  .clock .paused { color: #e5cf8f; font: 600 16px ui-monospace, monospace; }
+  .clock-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .clock-actions form { margin: 0; }
+  .nextgroup { border-color: #b39a58; }
+  .nextgroup .voice { font: 16px ui-monospace, monospace; margin: 6px 0 10px; }
+  .players-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; }
+  .players-pick label { display: flex; align-items: center; gap: 10px; min-height: var(--touch); }
 {% endblock %}
 {% block content %}
 <div class="row">
   <h2 class="grow" style="margin:0">{{ game.title }} <span class="dim mono">{{ game.code }}</span></h2>
-</div>
-<div class="panel row" style="margin-top:14px">
-  <div>Игровое время: <strong class="mono" style="font-size:22px">{{ minutes }}</strong>
-    <span class="dim mono">сдвиг {{ offset_minutes }} мин</span>
-    <div class="mono">Этап {{ stage }} «{{ stage_title }}» <span class="dim">· потолок синхронизации {{ stage_cap }}%</span></div></div>
-  <form method="post" action="{% url 'ls:master_action' game.pk %}" class="row">
-    {% csrf_token %}
-    <button name="op" value="start" class="primary"{% if game.is_started %} disabled{% endif %}>Старт</button>
-    <button name="op" value="clock" formaction="{% url 'ls:master_action' game.pk %}" onclick="this.form.delta.value=-300">&minus;5 мин</button>
-    <button name="op" value="clock" onclick="this.form.delta.value=300">+5 мин</button>
-    <input type="hidden" name="delta" value="0">
-  </form>
+  <a class="btn" href="{% url 'ls:master_finale' game.pk %}">Пульт финала</a>
   <a class="btn" href="">Обновить</a>
 </div>
 
+<div class="panel clock" style="margin-top:14px">
+  <div class="row">
+    <span>Игровое время: <span class="now">{{ minutes }}</span></span>
+    {% if game.is_paused %}<span class="paused">ПАУЗА — часы стоят</span>{% endif %}
+    <span class="dim mono">сдвиг {{ offset_minutes }} мин</span>
+  </div>
+  <div class="mono">Этап {{ stage }} «{{ stage_title }}» <span class="dim">· потолок синхронизации {{ stage_cap }}%</span></div>
+  <div class="mono">Блок: {{ timeline }} · финал: {{ finale_phase }}</div>
+  <div class="clock-actions">
+    {% if not game.is_started %}
+    <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Начать сеанс? Часы пойдут для всего зала.');">
+      {% csrf_token %}<button name="op" value="start" class="primary">Старт</button></form>
+    {% elif game.is_paused %}
+    <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<button name="op" value="resume" class="primary">Продолжить</button></form>
+    {% else %}
+    <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<button name="op" value="pause">Пауза часов</button></form>
+    {% endif %}
+    <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<input type="hidden" name="delta" value="-300"><button name="op" value="clock">&minus;5 мин</button></form>
+    <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<input type="hidden" name="delta" value="-60"><button name="op" value="clock">&minus;1 мин</button></form>
+    <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<input type="hidden" name="delta" value="60"><button name="op" value="clock">+1 мин</button></form>
+    <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<input type="hidden" name="delta" value="300"><button name="op" value="clock">+5 мин</button></form>
+  </div>
+  <p class="dim" style="font-size:13px;margin:0">Пауза останавливает часы зала: работы, траты и новые фрагменты ждут, уже выданное читается. Сдвиг часов меняет этап, открытия и расписание сразу для всех.</p>
+</div>
+
 <h2>Темнота</h2>
-<form method="post" action="{% url 'ls:master_action' game.pk %}" class="panel">
-  {% csrf_token %}
-  <input type="hidden" name="op" value="dark">
-  <div class="row" style="align-items:flex-start">
+{% with ng=dark_schedule|next_group %}{% if ng %}
+<div class="panel nextgroup">
+  <div class="mono dim">Следующая группа · № {{ ng.no }} · вызов {{ ng.at }} · возврат {{ ng.back }}{% if ng.due %} · <span class="warn-text">пора</span>{% endif %}</div>
+  <div class="voice">«{{ ng.callsigns|join:". " }}. Потеряно соединение со спутниками.»</div>
+  <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}
+    <input type="hidden" name="op" value="dark_group"><input type="hidden" name="group" value="{{ ng.no }}">
+    <button class="primary">Выдать жетоны группе № {{ ng.no }}</button></form>
+  <p class="dim" style="font-size:13px;margin:8px 0 0">Сначала кнопка, потом голос: коды уже будут на постах.</p>
+</div>
+{% endif %}{% endwith %}
+{% if dark_schedule %}
+<div class="panel table-wrap">
+  <table>
+    <tr><th>№</th><th>Вызов</th><th>Возврат</th><th>Позывные</th><th></th></tr>
+    {% for g in dark_schedule %}
+    <tr{% if g.due %} style="background:#2a2412"{% endif %}><td class="mono">{{ g.no }}</td><td class="mono">{{ g.at }}</td><td class="mono">{{ g.back }}</td>
+      <td>{{ g.callsigns|join:", "|default:"—" }}</td>
+      <td>{% if g.sent %}<span class="dim">отправлена</span>{% elif g.callsigns %}
+        <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}
+          <input type="hidden" name="op" value="dark_group"><input type="hidden" name="group" value="{{ g.no }}">
+          <button class="small{% if g.due %} primary{% endif %}">В темноту</button></form>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="dim" style="font-size:13px;margin-bottom:0">Расписание из контента. Повторное нажатие жетонов не выдаёт. Через окно темноты после выдачи каждому из группы приходит одна чужая помеха.</p>
+</div>
+{% endif %}
+<details class="panel">
+  <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer"><strong>Ручная группа</strong></summary>
+  <form method="post" action="{% url 'ls:master_action' game.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="op" value="dark">
     {% for f in flights %}
-    <div class="grow">
-      <strong>{{ f.flight.name }}</strong>
-      {% for p in f.players %}
-      <div><label><input type="checkbox" name="players" value="{{ p.pk }}"> {{ p.callsign }}</label></div>
-      {% endfor %}
+    <p style="margin:10px 0 4px"><strong>{{ f.flight.name }}</strong></p>
+    <div class="players-pick">
+      {% for p in f.players %}<label><input type="checkbox" name="players" value="{{ p.pk }}"> {{ p.callsign }}</label>{% endfor %}
     </div>
     {% endfor %}
-  </div>
-  <p class="row" style="margin-bottom:0"><button class="primary">В темноту</button>
-    <span class="dim" style="font-size:13px">Каждому отмеченному выдаётся по два жетона.</span></p>
-</form>
+    <p class="row" style="margin-bottom:0"><button class="primary">В темноту</button>
+      <span class="dim" style="font-size:13px">Каждому отмеченному выдаётся по два жетона.</span></p>
+  </form>
+</details>
 <div class="panel table-wrap">
   <table>
     <tr><th>Время</th><th>Группа</th></tr>
@@ -56,11 +104,16 @@
 </div>
 
 <h2>Игроки</h2>
+<div class="row" style="margin-bottom:10px">
+  <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Выдать допуск к учебному огню всем?');">
+    {% csrf_token %}<button name="op" value="fire_all">Допуск к учебному огню всем</button></form>
+  <span class="dim" style="font-size:13px">Правки синхронизации, карт, рации и допусков записываются в журнал (карточка игрока, пульт финала).</span>
+</div>
 <div class="panel table-wrap">
 <table>
   <tr><th>Позывной</th><th>Имя</th><th>Пол</th><th>Звено</th><th>Символ</th>
-    <th>Навигация</th><th>Движение</th><th>Части</th><th>Восприятие</th><th>Огонь</th>
-    <th>Карты</th><th>Рация</th><th>Покупок</th><th>Архив</th></tr>
+    <th>Навигация</th><th>Движение</th><th>Части</th><th>Питание</th><th>Восприятие</th><th>Огонь</th>
+    <th>Допуск к огню</th><th>Карты</th><th>Рация</th><th>Покупок</th><th>Архив</th></tr>
   {% for p in players %}
   <tr id="p{{ p.pk }}">
     <td><a href="{% url 'ls:master_player' game.pk p.pk %}">{{ p.callsign }}</a></td>
@@ -81,23 +134,27 @@
       <form method="post" action="{% url 'ls:master_action' game.pk %}">
         {% csrf_token %}<input type="hidden" name="player" value="{{ p.pk }}">
         <span class="cellv">
-          <button class="small" name="op" value="sync:{{ c.key }}:-25" title="−25">&minus;</button>
+          <button class="small" name="op" value="sync:{{ c.key }}:-25" aria-label="{{ c.title }} −25">&minus;</button>
           <span class="v mono {{ c.mode }}">{{ c.value }}</span>
-          <button class="small" name="op" value="sync:{{ c.key }}:25" title="+25">+</button>
+          <button class="small" name="op" value="sync:{{ c.key }}:25" aria-label="{{ c.title }} +25">+</button>
         </span>
       </form>
     </td>
     {% endfor %}
+    <td>{% if p.fire_granted %}<span class="tag open">есть</span>{% else %}
+      <form method="post" action="{% url 'ls:master_action' game.pk %}">
+        {% csrf_token %}<input type="hidden" name="player" value="{{ p.pk }}"><button class="small" name="op" value="fire:grant">выдать</button>
+      </form>{% endif %}</td>
     <td>
       <form method="post" action="{% url 'ls:master_action' game.pk %}">
         {% csrf_token %}<input type="hidden" name="player" value="{{ p.pk }}">
-        <span class="cellv"><button class="small" name="op" value="cards:-1">&minus;</button><span class="v mono">{{ p.cards }}</span><button class="small" name="op" value="cards:1">+</button></span>
+        <span class="cellv"><button class="small" name="op" value="cards:-1" aria-label="карты −1">&minus;</button><span class="v mono">{{ p.cards }}</span><button class="small" name="op" value="cards:1" aria-label="карты +1">+</button></span>
       </form>
     </td>
     <td>
       <form method="post" action="{% url 'ls:master_action' game.pk %}">
         {% csrf_token %}<input type="hidden" name="player" value="{{ p.pk }}">
-        <span class="cellv"><button class="small" name="op" value="radio:-1">&minus;</button><span class="v mono">{{ p.radio_level }}</span><button class="small" name="op" value="radio:1">+</button></span>
+        <span class="cellv"><button class="small" name="op" value="radio:-1" aria-label="рация −1">&minus;</button><span class="v mono">{{ p.radio_level }}</span><button class="small" name="op" value="radio:1" aria-label="рация +1">+</button></span>
       </form>
     </td>
     <td>{{ p.purchase_count }}</td>
@@ -119,7 +176,7 @@
   {% endfor %}
 </table>
 </div>
-<p class="dim" style="font-size:13px">Подробно по каждой задаче — в журнале игрока (по позывному). Этап — общий для зала по игровому времени: 1 «Привыкание» до 55-й минуты, 2 «Сбои» до 85-й, 3 «Готовность».</p>
+<p class="dim" style="font-size:13px">Подробно по каждой задаче — в карточке игрока (по позывному). Этап — общий для зала по игровому времени: 1 «Привыкание» до 45-й минуты, 2 «Сбои» до 75-й, 3 «Готовность».</p>
 
-<p class="dim" style="font-size:13px">Пол можно менять в любой момент, но уже выданные пакеты памяти, досье, программы и записи архива не перерисовываются: текст подставляется при выдаче. Записи архива в «Что я знаю» берут пол на момент показа.</p>
+<p class="dim" style="font-size:13px">Пол можно менять в любой момент, но уже выданные пакеты памяти, досье, программы и записи архива не перерисовываются: текст подставляется при выдаче. Записи архива в журнале берут пол на момент показа.</p>
 {% endblock %}

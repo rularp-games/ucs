@@ -1,38 +1,74 @@
 {% extends "ls/base.html" %}
-{% block title %}Что я знаю · {{ player.callsign }}{% endblock %}
+{% load ls_ux %}
+{% block title %}Журнал · {{ player.callsign }}{% endblock %}
 {% block content %}
-<h2>Что я знаю</h2>
-{% for s in sections %}
-<h2 id="{{ s.key }}">{{ s.title }}</h2>
-{% for g in s.groups %}
-{% if g.title %}<h3 class="group">{{ g.title }}</h3>{% endif %}
-{% for item in g.items %}
-<div class="panel protocol">
-  {% if item.title %}<strong>{{ item.title }}</strong>
-  <div style="margin-top:8px">{{ item.text|linebreaks }}</div>
-  {% else %}{{ item.text|linebreaks }}{% endif %}
-</div>
-{% empty %}
-<p class="dim">Пока ничего.</p>
-{% endfor %}
-{% empty %}
-<p class="dim">Пока ничего.</p>
-{% endfor %}
-{% endfor %}
-<h2>Архив</h2>
-{% for e in archive %}
-<div class="panel protocol"><strong>{{ e.code }} · {{ e.title }}</strong>
-  <div style="margin-top:8px">{{ e.text|linebreaks }}</div></div>
-{% empty %}
-<p class="dim">Пока ничего.</p>
-{% endfor %}
-<h2>Рация</h2>
-<div class="panel">
-  {% if player.radio_level == 0 %}Рации нет.
-  {% elif player.radio_level == 1 %}Уровень 1. Эфир открыт.
-  {% else %}Уровень 2. Рация работает и на посту.{% endif %}
-</div>
+<h2>Журнал необработанных фрагментов</h2>
+<p class="dim mono note">Посторонние данные. Источник не подтверждён. Обработка не выполнялась. Читать не обязательно; записи не пропадают.</p>
+{% if new_count %}<p class="new-top" id="new"><span class="tag new-tag">новое</span> Непрочитанных записей: {{ new_count }}. Они отмечены ниже.</p>{% endif %}
+{% for s in sections %}{% with n=s|item_count fresh=s|new_count %}{% if n %}
+<details class="sec" id="{{ s.key }}"{% if fresh or s.key == 'self' %} open{% endif %}>
+  <summary><span>{{ s.title }}</span><span class="dim cnt">{{ n }}{% if fresh %} · <span class="new-txt">новых {{ fresh }}</span>{% endif %}</span></summary>
+  {% for g in s.groups %}{% if g.items %}
+  {% if g.title %}<h3 class="group">{{ g.title }}</h3>{% endif %}
+  {% for item in g.items %}
+  <article class="entry{% if item.new %} is-new{% endif %}">
+    {% if item.new %}<span class="tag new-tag">новое</span>{% endif %}
+    {% if item.title %}<strong class="e-title">{{ item.title }}</strong>{% endif %}
+    <div class="e-text">{{ item.text|linebreaks }}</div>
+  </article>
+  {% endfor %}
+  {% endif %}{% endfor %}
+</details>
+{% endif %}{% endwith %}{% endfor %}
+{% if archive %}
+<details class="sec" id="archive">
+  <summary><span>Архивный сектор</span><span class="dim cnt">{{ archive|length }}</span></summary>
+  {% for e in archive %}
+  <article class="entry"><strong class="e-title mono">{{ e.code }} · {{ e.title }}</strong>
+    <div class="e-text">{{ e.text|linebreaks }}</div></article>
+  {% endfor %}
+</details>
+{% endif %}
+<p class="dim empty-all" id="empty-all" hidden>Пока ничего.</p>
 {% endblock %}
 {% block style %}
-  h3.group { font: 600 15px ui-monospace, Menlo, Consolas, monospace; margin: 16px 0 8px; color: var(--accent); }
+  .note { font-size: 13px; }
+  .new-top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0 0 12px; }
+  .new-tag { color: #e5cf8f; border-color: #b39a58; }
+  .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; margin-bottom: 10px; }
+  .sec > summary { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 14px; cursor: pointer;
+    font: 600 14px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; text-transform: uppercase; list-style: none; }
+  .sec > summary::-webkit-details-marker { display: none; }
+  .sec > summary .cnt { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .sec > summary::after { content: '+'; font: 600 20px ui-monospace, monospace; color: var(--dim); }
+  .sec[open] > summary::after { content: '−'; }
+  .new-txt { color: #e5cf8f; }
+  h3.group { font: 600 15px ui-monospace, Menlo, Consolas, monospace; margin: 12px 14px 4px; color: var(--accent); }
+  .entry { margin: 0 10px 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 4px; background: #0d131c; }
+  .entry.is-new { border-left: 4px solid #b39a58; }
+  .entry .e-title { display: block; margin-bottom: 6px; }
+  .entry .e-text { font-size: 17px; line-height: 1.6; }
+  .entry .e-text p { margin: 0 0 10px; }
+  .entry .e-text p:last-child { margin-bottom: 0; }
+  .entry .new-tag { float: right; margin: 0 0 6px 8px; }
+  @media (max-width: 600px) {
+    .entry { margin: 0 6px 8px; padding: 10px 12px; }
+    .entry .e-text { font-size: 16px; }
+  }
+{% endblock %}
+{% block script %}
+<script>
+(function () {
+  // Ссылка «#new» ведёт к первой непрочитанной записи; её раздел раскрывается.
+  var first = document.querySelector('.entry.is-new');
+  if (!document.querySelector('details.sec')) document.getElementById('empty-all').hidden = false;
+  if (!first) return;
+  var top = document.getElementById('new');
+  if (top) top.removeAttribute('id');
+  first.id = 'new';
+  var sec = first.closest('details');
+  if (sec) sec.open = true;
+  if (location.hash === '#new') first.scrollIntoView({block: 'start'});
+})();
+</script>
 {% endblock %}

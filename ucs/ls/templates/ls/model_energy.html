@@ -1,0 +1,157 @@
+{% extends "ls/model_base.html" %}
+{% load l10n %}
+{% block instruction %}Питания на всё не хватает. Выставьте каждой подсистеме уровень 0–3 так, чтобы нагрузка шины была в пределах, тепло не превышало охлаждения и выполнялись требования сцены. Подходящих раскладок несколько: годится любая. Итоги шины, тепла и охлаждения считаются сами, с учётом неисправности.{% endblock %}
+{% block model_style %}
+  .scene { font-size: 16px; }
+  .scene ul { margin: 6px 0 0; padding-left: 18px; }
+  .fault { color: var(--warn-ink); }
+  .erows { display: grid; gap: 8px; margin-bottom: 12px; }
+  .erow { display: grid; grid-template-columns: minmax(150px, 1fr) auto; gap: 6px 14px; align-items: center;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; }
+  .erow.is-fault { border-color: var(--warn); }
+  .erow .e-name { font-weight: 600; }
+  .erow .e-coef { font: 14px ui-monospace, monospace; color: var(--dim); }
+  .erow .e-now { font: 14px ui-monospace, monospace; }
+  .lv { display: grid; grid-template-columns: repeat(4, minmax(48px, 1fr)); gap: 6px; }
+  .lv label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 48px;
+    border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; font: 600 18px ui-monospace, monospace; }
+  .lv input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+  .lv label:has(input:checked) { border-color: var(--accent); background: #17314a; color: #e4f1fb; }
+  .lv label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .totals { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 16px;
+    font: 15px ui-monospace, monospace; border-color: var(--accent); box-shadow: 0 -6px 12px rgba(0,0,0,.45); }
+  .totals b { font-size: 17px; }
+  .totals .bad { color: var(--warn-ink); }
+  .totals .good { color: var(--ok); }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; margin-bottom: 12px; }
+  .opt { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 12px; min-height: 56px; cursor: pointer;
+    background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; }
+  .opt input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+  .opt:has(input:checked) { border-color: var(--accent); background: #12263a; }
+  .opt:has(input:focus-visible) { outline: 2px solid var(--accent); }
+  .opt .levels { font: 14px ui-monospace, monospace; }
+  .opt .sum { font: 14px ui-monospace, monospace; color: var(--dim); }
+  #answer-form button { min-width: 200px; }
+  @media (max-width: 600px) {
+    .erow { grid-template-columns: 1fr; }
+    #answer-form button { flex: 1 1 100%; }
+  }
+{% endblock %}
+{% block task %}{% localize off %}
+{% if not auto %}
+<div class="panel scene">
+  <div class="mono dim">Сцена</div>
+  <strong>{{ task.scene_title }}</strong>
+  <ul>
+    {% for line in reqs %}<li>{{ line }}</li>{% endfor %}
+    <li>Нагрузка шины: от {{ task.floor }} до {{ task.budget }}</li>
+    <li>Охлаждение: {{ task.base_cool }} + {{ task.cool_per }} за каждый уровень радиаторов{% if task.reserve %}; держать запас {{ task.reserve }}{% endif %}</li>
+    {% if fault_title %}<li class="fault">Неисправность: {{ fault_title }} — тепло на 1 больше табличного на каждый уровень (в итогах уже учтено)</li>{% endif %}
+  </ul>
+</div>
+{% if energy_options %}
+<form method="post" id="answer-form">
+  {% csrf_token %}
+  <p class="dim" style="margin:0 0 8px">Выберите раскладку, затем нажмите «Подать питание».</p>
+  <div class="opts">
+    {% for o in energy_options %}
+    <label class="opt">
+      <input type="radio" name="answer" value="o{{ o.index }}" required>
+      <strong>Раскладка {{ o.letter }}</strong>
+      <span class="levels">{% for l in o.levels %}{{ l.title }} {{ l.value }}{% if not forloop.last %} · {% endif %}{% endfor %}</span>
+      <span class="sum">шина {{ o.power }} · тепло {{ o.heat }} · охлаждение {{ o.cooling }}</span>
+    </label>
+    {% endfor %}
+  </div>
+  <p class="row" style="margin:0"><button class="primary" id="submit-opt" disabled>Подать питание</button></p>
+</form>
+{% else %}
+<div class="erows" id="erows">
+  {% for r in rows %}
+  <div class="erow{% if r.fault %} is-fault{% endif %}" data-key="{{ r.key }}" data-power="{{ r.power }}"
+       data-heat="{% if r.heat_real is not None %}{{ r.heat_real }}{% else %}{{ r.heat }}{% if r.fault %}+1{% endif %}{% endif %}"
+       data-lo="{{ r.lo }}" data-hi="{{ r.hi }}" data-radiator="{% if r.radiator %}1{% else %}0{% endif %}">
+    <div>
+      <div class="e-name">{{ r.title }}</div>
+      <div class="e-coef">за уровень: шина {{ r.power }} · {% if r.radiator %}охлаждение +{{ task.cool_per }}{% else %}тепло {% if r.heat_real is not None %}{{ r.heat_real }}{% else %}{{ r.heat }}{% endif %}{% if r.fault %} (с неисправностью){% endif %}{% endif %}</div>
+      <div class="e-now" aria-live="off">сейчас: <span class="now">шина 0</span></div>
+    </div>
+    <div class="lv" role="radiogroup" aria-label="Уровень: {{ r.title }}">
+      {% for v in levels %}<label><input type="radio" name="lv-{{ r.key }}" value="{{ v }}"{% if v == 0 %} checked{% endif %}><span>{{ v }}</span></label>{% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% if show_totals is not False %}
+<div class="panel totals" id="totals" data-floor="{{ task.floor }}" data-budget="{{ task.budget }}" data-base="{{ task.base_cool }}"
+     data-per="{{ task.cool_per }}" data-reserve="{{ task.reserve }}" data-check="{% if live_check %}1{% else %}0{% endif %}">
+  <span>шина <b id="t-power">0</b> <span class="dim">нужно {{ task.floor }}–{{ task.budget }}</span></span>
+  <span>тепло <b id="t-heat">0</b> <span class="dim">допустимо ≤ <span id="t-limit">0</span></span></span>
+  <span>охлаждение <b id="t-cool">0</b></span>
+  {% if live_check %}<span id="t-reqs"></span>{% endif %}
+</div>
+{% endif %}
+<form method="post" id="answer-form" class="row" style="margin-top:14px">
+  {% csrf_token %}
+  <input type="hidden" name="answer" id="answer" value="">
+  <button class="primary">Подать питание</button>
+</form>
+{% endif %}
+{% endif %}
+{% endlocalize %}{% endblock %}
+{% block model_script %}
+{% if not auto and energy_options %}
+<script>
+(function () {
+  // 75%: сначала выбор раскладки, затем отдельное подтверждение кнопкой.
+  var form = document.getElementById('answer-form'), btn = document.getElementById('submit-opt');
+  form.addEventListener('change', function () { btn.disabled = !form.querySelector('input[name=answer]:checked'); });
+})();
+</script>
+{% elif not auto %}
+<script>
+(function () {
+  // Итоги считаются всегда и точно (тепло — с неисправностью). Подсветка «в пределах / нет» —
+  // только на ступени с подсказками (data-check).
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#erows .erow'));
+  var totals = document.getElementById('totals');
+  function num(v) { return String(v).split('+').reduce(function (a, b) { return a + parseInt(b, 10); }, 0); }
+  function level(row) {
+    var c = row.querySelector('input:checked');
+    return c ? parseInt(c.value, 10) : 0;
+  }
+  function sync() {
+    var levels = rows.map(level);
+    document.getElementById('answer').value = levels.join(',');
+    var power = 0, heat = 0, reqOk = true;
+    var base = totals ? parseInt(totals.dataset.base, 10) : 0, per = totals ? parseInt(totals.dataset.per, 10) : 0;
+    var cool = base;
+    rows.forEach(function (row, i) {
+      var v = levels[i], d = row.dataset, rp = num(d.power) * v, rh = num(d.heat) * v;
+      power += rp; heat += rh;
+      var now = row.querySelector('.now');
+      if (d.radiator === '1') { cool += per * v; now.textContent = 'шина ' + rp + ' · охлаждение +' + per * v; }
+      else now.textContent = 'шина ' + rp + ' · тепло ' + rh;
+      if (v < parseInt(d.lo, 10) || v > parseInt(d.hi, 10)) reqOk = false;
+    });
+    if (!totals) return;
+    var check = totals.dataset.check === '1';
+    var floor = parseInt(totals.dataset.floor, 10), budget = parseInt(totals.dataset.budget, 10);
+    var limit = cool - parseInt(totals.dataset.reserve, 10);
+    var p = document.getElementById('t-power'), h = document.getElementById('t-heat'), c = document.getElementById('t-cool');
+    p.textContent = power; h.textContent = heat; c.textContent = cool;
+    document.getElementById('t-limit').textContent = limit;
+    if (check) {
+      p.className = power >= floor && power <= budget ? 'good' : 'bad';
+      h.className = heat <= limit ? 'good' : 'bad';
+      var r = document.getElementById('t-reqs');
+      r.textContent = reqOk ? 'требования сцены: да' : 'требования сцены: нет';
+      r.className = reqOk ? 'good' : 'bad';
+    }
+  }
+  rows.forEach(function (row) { row.addEventListener('change', sync); });
+  sync();
+})();
+</script>
+{% endif %}
+{% endblock %}

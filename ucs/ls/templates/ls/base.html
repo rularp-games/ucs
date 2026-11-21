@@ -10,40 +10,61 @@
     --panel: #111823;
     --panel-2: #172131;
     --ink: #cfd6df;
-    --dim: #7b8798;
+    --dim: #8f9cad;
     --line: #243044;
+    --line-strong: #5b6f91;
     --accent: #6cb4e6;
     --warn: #b9615f;
+    --warn-ink: #d98a86;
     --ok: #6f9c80;
+    --touch: 44px;
   }
   * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--ink);
     font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    overflow-wrap: break-word;
   }
   a { color: var(--accent); }
-  html { -webkit-text-size-adjust: 100%; }
-  body { overflow-wrap: break-word; }
   a, button, label, summary { touch-action: manipulation; -webkit-tap-highlight-color: rgba(108,180,230,.25); }
   img, svg { max-width: 100%; }
   .mono, code, .tag, th { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
   header.top {
     border-bottom: 1px solid var(--line);
-    padding: 12px 20px;
-    display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+    padding: 4px 16px;
+    display: flex; gap: 4px 16px; align-items: center; flex-wrap: wrap;
     background: var(--panel);
   }
   header.top h1 {
-    font: 600 14px ui-monospace, Menlo, Consolas, monospace;
-    letter-spacing: .12em; text-transform: uppercase; margin: 0; color: var(--accent);
+    font: 600 13px ui-monospace, Menlo, Consolas, monospace;
+    letter-spacing: .1em; text-transform: uppercase; margin: 0; padding: 8px 0; color: var(--accent);
   }
-  header.top nav { margin-left: auto; display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; align-items: center; }
-  header.top nav a { text-decoration: none; padding: 2px 0; border-bottom: 1px solid transparent; }
+  header.top nav { margin-left: auto; display: flex; gap: 2px 6px; flex-wrap: wrap; font-size: 15px; align-items: center; }
+  header.top nav a {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: var(--touch); min-width: var(--touch); padding: 0 8px;
+    text-decoration: none; border-bottom: 2px solid transparent;
+  }
   header.top nav a.on, header.top nav a:hover { border-bottom-color: var(--accent); }
+  .live-bar { position: sticky; top: 0; z-index: 30; background: #1c2a3d; border-bottom: 1px solid var(--accent); }
+  .live-bar[hidden] { display: none; }
+  .live-bar .item { max-width: 960px; margin: 0 auto; padding: 4px 16px; display: flex; gap: 8px 12px;
+    align-items: center; flex-wrap: wrap; }
+  .live-bar .item + .item { border-top: 1px solid var(--line); }
+  .live-bar .txt { flex: 1 1 200px; font-size: 15px; }
+  .live-bar .item.warn .txt { color: var(--warn-ink); }
   main { max-width: 960px; margin: 0 auto; padding: 20px; }
   main.wide { max-width: 1280px; }
+  footer.bottom { max-width: 960px; margin: 24px auto 0; padding: 12px 20px 32px; border-top: 1px solid var(--line); }
+  footer.bottom details { display: inline-block; max-width: 100%; }
+  footer.bottom summary { display: inline-flex; align-items: center; min-height: var(--touch); padding: 0 12px;
+    color: var(--dim); cursor: pointer; border: 1px solid var(--line); border-radius: 3px; list-style: none; }
+  footer.bottom summary::-webkit-details-marker { display: none; }
+  footer.bottom details[open] summary { border-color: var(--warn); }
+  footer.bottom .confirm-out { margin-top: 10px; }
   h2 {
     font: 600 13px ui-monospace, Menlo, Consolas, monospace;
     text-transform: uppercase; letter-spacing: .12em; color: var(--dim); margin: 24px 0 10px;
@@ -55,25 +76,28 @@
   .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
   .grow { flex: 1; }
   .dim { color: var(--dim); }
-  .tag { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 2px 7px; border: 1px solid var(--line); border-radius: 3px; color: var(--dim); }
+  .warn-text { color: var(--warn-ink); }
+  .tag { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border: 1px solid var(--line); border-radius: 3px; color: var(--dim); }
   .tag.open { color: var(--accent); border-color: var(--accent); }
   .tag.auto { color: var(--ok); border-color: var(--ok); }
-  .tag.closed { color: var(--warn); border-color: var(--warn); }
+  .tag.closed { color: var(--warn-ink); border-color: var(--warn); }
   .btn, button {
-    font: 500 14px ui-monospace, Menlo, Consolas, monospace;
+    font: 500 15px ui-monospace, Menlo, Consolas, monospace;
     background: var(--panel-2); color: var(--ink); border: 1px solid var(--line);
-    padding: 8px 14px; border-radius: 3px; cursor: pointer; text-decoration: none; display: inline-block;
+    min-height: var(--touch); padding: 8px 16px; border-radius: 3px; cursor: pointer; text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center; text-align: center;
   }
   .btn:hover, button:hover { border-color: var(--accent); }
   .btn.primary, button.primary { background: #17314a; border-color: var(--accent); color: #e4f1fb; }
   .btn.danger, button.danger { border-color: var(--warn); color: #e0a3a1; }
-  button:disabled { opacity: .4; cursor: default; }
-  button.small { padding: 2px 8px; font-size: 12px; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.small, .btn.small { min-width: var(--touch); padding: 4px 10px; font-size: 14px; }
   input[type=text], input[type=number], input[type=password], textarea, select {
-    background: #0c121b; color: var(--ink); border: 1px solid var(--line); border-radius: 3px;
-    padding: 8px 10px; font: 15px ui-monospace, Menlo, Consolas, monospace; width: 100%;
+    background: #0c121b; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 3px;
+    min-height: var(--touch); padding: 8px 10px; font: 16px ui-monospace, Menlo, Consolas, monospace; width: 100%;
   }
-  label.field { display: block; margin-bottom: 12px; font-size: 13px; color: var(--dim); }
+  input[type=checkbox], input[type=radio] { width: 22px; height: 22px; accent-color: var(--accent); flex: none; margin: 0; }
+  label.field { display: block; margin-bottom: 12px; font-size: 14px; color: var(--dim); }
   label.field input, label.field select { margin-top: 4px; }
   .bar { height: 8px; background: #0c121b; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--accent); }
@@ -90,7 +114,7 @@
   .msgs li.error { border-left-color: var(--warn); }
   .msgs li.payload { border-left-color: var(--accent); font-size: 17px; line-height: 1.6; padding: 16px 18px; white-space: pre-line; }
   .dark { border-color: var(--warn); }
-  .dark h3 { font: 600 15px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: #e0a3a1; margin: 0 0 12px; }
+  .dark h3 { font: 600 15px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--warn-ink); margin: 0 0 12px; }
   .dark-tokens { display: flex; gap: 14px; flex-wrap: wrap; }
   .dtoken { flex: 1 1 180px; text-align: center; padding: 14px 10px; background: #0c121b; border: 1px dashed var(--warn); border-radius: 4px; }
   .dtoken .num { font: 600 44px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .18em; }
@@ -98,48 +122,39 @@
   .protocol { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-  th { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 500; }
-  .table-wrap { overflow-x: auto; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); font-weight: 500; }
+  td > a, td > span > a { display: inline-flex; align-items: center; min-height: var(--touch); min-width: var(--touch); }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+  .scroll-hint { display: none; font-size: 13px; color: var(--dim); margin: 0 0 6px; }
+  .table-wrap.scrolls > .scroll-hint { display: block; position: sticky; left: 0; }
   .sym { vertical-align: middle; }
   .big-result { font: 600 28px ui-monospace, Menlo, Consolas, monospace; text-align: center; padding: 24px 0; }
   .big-result.success { color: var(--ok); }
-  .big-result.fail, .big-result.deviation { color: var(--warn); }
+  .big-result.fail, .big-result.deviation { color: var(--warn-ink); }
   .center { text-align: center; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (max-width: 600px) {
     main { padding: 12px; }
-    header.top { padding: 8px 12px 4px; gap: 0 12px; }
-    header.top h1 { font-size: 12px; letter-spacing: .08em; padding: 6px 0; }
-    header.top nav { margin-left: 0; width: 100%; gap: 2px; justify-content: space-between; font-size: 15px; }
-    header.top nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; border-bottom: 2px solid transparent; }
-    header.top nav form { margin: 0; }
+    header.top { padding: 2px 8px; gap: 0 8px; }
+    header.top h1 { font-size: 12px; letter-spacing: .06em; padding: 6px 0 0; width: 100%; }
+    header.top nav { margin-left: 0; width: 100%; gap: 0; justify-content: space-between; }
+    header.top nav a { padding: 0 6px; }
     h2 { margin: 18px 0 8px; }
     .panel { padding: 12px; margin-bottom: 12px; }
     .panel.auto { padding: 20px 12px; font-size: 18px; }
-    .btn, button { min-height: 44px; padding: 10px 16px; font-size: 15px; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; }
-    button.small { padding: 6px 12px; font-size: 14px; }
-    input[type=text], input[type=number], input[type=password], textarea, select { font-size: 16px; min-height: 44px; padding: 10px; }
     .msgs li.payload { font-size: 16px; padding: 12px; }
     .dark-tokens { gap: 10px; }
     .dtoken { flex: 1 1 100%; padding: 12px 8px; }
     .dtoken .num { font-size: clamp(34px, 12vw, 48px); letter-spacing: .12em; }
     .big-result { font-size: 24px; padding: 16px 0; }
     .row { gap: 10px; }
-    .params { gap: 12px; }
-    .param > div:first-child { min-width: 0; }
-    .param .btn { max-width: 100%; }
-    .protocol { font-size: 14px; }
     th, td { padding: 6px; }
     form.panel.row > button, form.panel.row > .btn { flex: 1 1 100%; }
-  }
-  @media (pointer: coarse), (max-width: 900px) {
-    /* планшет и телефон: кнопки не ниже 44 px (мелкие кнопки панели мастера не трогаем) */
-    .btn, button:not(.small) { min-height: 44px; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; }
+    footer.bottom { padding: 12px 12px 28px; }
   }
   @media print {
     body { background: #fff; color: #000; }
-    header.top, .noprint, .msgs { display: none !important; }
+    header.top, footer.bottom, .live-bar, .noprint, .msgs { display: none !important; }
     main { max-width: none; padding: 0; }
     .panel { border-color: #999; background: #fff; break-inside: avoid; }
   }
@@ -147,27 +162,169 @@
 </style>
 </head>
 <body>
+{% url 'ls:help' as help_url %}
 <header class="top">
   <h1>Связь со спутниками</h1>
-  <nav>
+  <nav aria-label="Разделы">
     {% block nav %}
       {% if player %}
+        {% if in_finale %}
+        <a href="{% url 'ls:finale' %}"{% if active == 'finale' %} class="on"{% endif %}>Свой–чужой</a>
+        {% else %}
         <a href="{% url 'ls:post' %}"{% if active == 'post' %} class="on"{% endif %}>Пост</a>
         <a href="{% url 'ls:codes' %}"{% if active == 'codes' %} class="on"{% endif %}>Коды</a>
-        <a href="{% url 'ls:cards' %}"{% if active == 'cards' %} class="on"{% endif %}>Карты</a>
-        <a href="{% url 'ls:known' %}"{% if active == 'known' %} class="on"{% endif %}>Что я знаю</a>
+        {% endif %}
+        <a href="{% url 'ls:known' %}"{% if active == 'known' %} class="on"{% endif %}>Журнал</a>
         {% if has_radio %}<a href="{% url 'ls:radio' %}"{% if active == 'radio' %} class="on"{% endif %}>Эфир</a>{% endif %}
-        <form method="post" action="{% url 'ls:logout' %}" style="display:inline">{% csrf_token %}<button class="small">Выйти</button></form>
+        {% if help_url %}<a href="{{ help_url }}"{% if active == 'help' %} class="on"{% endif %}>Справка</a>{% endif %}
+      {% else %}
+        <a href="{% url 'ls:login' %}"{% if active == 'login' %} class="on"{% endif %}>Вход</a>
+        {% if help_url %}<a href="{{ help_url }}"{% if active == 'help' %} class="on"{% endif %}>Справка</a>{% endif %}
       {% endif %}
     {% endblock %}
   </nav>
 </header>
+{% block live %}{% if player %}{% url 'ls:live_state' as live_url %}{% if live_url %}
+<div id="live-bar" class="live-bar noprint" role="status" aria-live="polite" hidden
+     data-url="{{ live_url }}" data-page="{{ active|default:'' }}" data-post="{% url 'ls:post' %}"
+     data-known="{% url 'ls:known' %}"></div>
+{% endif %}{% endif %}{% endblock %}
 <main class="{% block mainclass %}{% endblock %}">
   {% if messages %}
   <ul class="msgs">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>
   {% endif %}
   {% block content %}{% endblock %}
 </main>
+{% block footer %}{% if player %}
+<footer class="bottom noprint">
+  <details>
+    <summary>Выйти с поста…</summary>
+    <div class="confirm-out">
+      <p class="dim" style="margin:0 0 8px">После выхода нужно снова ввести код сеанса и позывной. Всё сохранено на сервере.</p>
+      <form method="post" action="{% url 'ls:logout' %}">{% csrf_token %}<button class="danger">Выйти</button></form>
+    </div>
+  </details>
+</footer>
+{% endif %}{% endblock %}
+<script>
+(function () {
+  // Широкие таблицы прокручиваются в своём контейнере; подсказка видна, только если не помещается.
+  function hints() {
+    document.querySelectorAll('.table-wrap').forEach(function (w) {
+      if (!w.querySelector(':scope > .scroll-hint')) {
+        var p = document.createElement('p');
+        p.className = 'scroll-hint';
+        p.textContent = 'Таблица шире экрана — прокрутите её вбок.';
+        w.insertBefore(p, w.firstChild);
+      }
+      w.classList.toggle('scrolls', w.scrollWidth > w.clientWidth + 1);
+    });
+  }
+  hints();
+  window.addEventListener('resize', hints);
+})();
+</script>
+{% block livescript %}{% if player %}
+<script>
+(function () {
+  // Опрос состояния поста. Ответ — только фаза финала, число непрочитанных и непрозрачные метки.
+  // Страницы с формами не перезагружаются: изменения показываются полосой сверху.
+  var bar = document.getElementById('live-bar');
+  if (!bar || !window.fetch) return;
+  var d = bar.dataset, page = d.page, base = null, fails = 0, hiddenUnseen = 0;
+  var previousPaused = null, resumed = false;
+  var SEEN = 'ls-seen-tokens';
+  function store(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* без хранилища */ } }
+  function read(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function busy() {
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'hidden') return true;
+    if (document.querySelector('details[open].keep, footer.bottom details[open], [data-dirty="1"]')) return true;
+    return false;
+  }
+  function item(cls, text, href, label, onHide) {
+    var div = document.createElement('div');
+    div.className = 'item ' + cls;
+    var t = document.createElement('span');
+    t.className = 'txt'; t.textContent = text;
+    div.appendChild(t);
+    if (href) {
+      var a = document.createElement('a');
+      a.className = 'btn primary'; a.href = href; a.textContent = label;
+      div.appendChild(a);
+    } else if (label) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'primary'; b.textContent = label;
+      b.addEventListener('click', function () { location.reload(); });
+      div.appendChild(b);
+    }
+    if (onHide) {
+      var h = document.createElement('button');
+      h.type = 'button'; h.textContent = 'Скрыть';
+      h.addEventListener('click', onHide);
+      div.appendChild(h);
+    }
+    return div;
+  }
+  function render(list) {
+    bar.innerHTML = '';
+    list.forEach(function (el) { bar.appendChild(el); });
+    bar.hidden = !list.length;
+  }
+  function apply(s) {
+    if (previousPaused === true && !s.paused) resumed = true;
+    if (s.paused) resumed = false;
+    previousPaused = s.paused;
+    if (base === null) {
+      base = s;
+      hiddenUnseen = s.unseen;
+    }
+    if (page === 'post' || page === 'codes') store(SEEN, s.tokens);
+    var list = [];
+    // Внеигровая пауза мастера и её снятие видны на любой странице, включая экран выбора.
+    if (s.paused) list.push(item('warn', 'Пауза сеанса: часы стоят, работы и траты ждут. Уже выданное можно читать.'));
+    else if (resumed) list.push(item('', 'Сеанс продолжен.', null, 'Обновить'));
+    if (page === 'post') {
+      var changed = s.post !== base.post || s.tokens !== base.tokens || s.phase !== base.phase ||
+        s.started !== base.started || s.paused !== base.paused || s.unseen > base.unseen;
+      if (changed) {
+        if (!busy()) { location.reload(); return; }
+        list.push(item('', 'Состояние поста изменилось.', null, 'Обновить'));
+        render(list.concat());
+        return;
+      }
+    } else if (page !== 'finale') {
+      if (s.phase !== base.phase) list.push(item('', 'Режим работы изменён.', d.post, 'К посту'));
+      if (s.has_tokens && s.tokens !== read(SEEN)) {
+        list.push(item('warn', 'Потеряно соединение со спутниками. Коды — на посту.', d.post, 'К посту'));
+      }
+      if (s.started !== base.started && s.started) list.push(item('', 'Сеанс начат.', d.post, 'К посту'));
+      if (page !== 'known' && s.unseen > hiddenUnseen) {
+        list.push(item('', 'Контрольная сумма не совпадает. Посторонние данные.', d.known + '#new', 'Журнал',
+          function () { hiddenUnseen = s.unseen; apply(s); }));
+      }
+    }
+    render(list);
+  }
+  function poll() {
+    if (document.hidden) return;
+    fetch(d.url, {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function (r) {
+        if (!r.ok || (r.headers.get('content-type') || '').indexOf('json') < 0) throw new Error('state');
+        return r.json();
+      })
+      .then(function (s) { fails = 0; apply(s); })
+      .catch(function () {
+        fails += 1;
+        if (fails >= 2) render([item('warn', 'Нет ответа сервера. Это техническая неполадка: обновите страницу или поднимите руку.', null, 'Обновить')]);
+      });
+  }
+  poll();
+  setInterval(poll, 12000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+})();
+</script>
+{% endif %}{% endblock %}
 {% block script %}{% endblock %}
 </body>
 </html>

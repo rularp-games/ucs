@@ -1,6 +1,7 @@
 {% extends "ls/model_base.html" %}
+{% load l10n %}
 {% block instruction %}Удерживайте шарик между красными метками. Кнопки ← и → наклоняют планку, отпущенная планка сама выравнивается.{% if task.physics.warn %} Перед толчком мигает стрелка: толкнёт в её сторону.{% endif %}{% endblock %}
-{% block style %}
+{% block model_style %}
   .rig { width: 100%; max-width: 720px; display: block; background: #070b11; border: 1px solid var(--line); border-radius: 4px; }
   .rig .plank { fill: #2a3a52; stroke: var(--accent); stroke-width: 1; }
   .rig .plank.glitch { animation: flicker .18s steps(2) infinite; }
@@ -11,6 +12,7 @@
   .rig .warn.on { animation: blink .25s steps(2) infinite; }
   @keyframes blink { 0% { opacity: 1; } 100% { opacity: .1; } }
   .timer { font: 600 32px ui-monospace, monospace; }
+  .rig .count { fill: #e5cf8f; font: 600 64px ui-monospace, monospace; pointer-events: none; }
   .pad { display: flex; gap: 12px; margin-top: 12px; }
   .pad button { flex: 1; font-size: 28px; padding: 18px 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .pad button.held { border-color: var(--accent); background: #17314a; }
@@ -23,7 +25,7 @@
     #answer-form .mono { flex: 1 1 100%; font-size: 14px; }
   }
 {% endblock %}
-{% block task %}
+{% block task %}{% localize off %}
 {% if not auto %}
 <div class="row" style="margin-bottom:10px">
   <span class="grow dim">Удержать: <b class="mono">{{ task.seconds }}</b> с</span>
@@ -39,6 +41,7 @@
     <circle class="ball" id="ball" cx="300" cy="118" r="12"/>
   </g>
   <polygon points="300,140 285,170 315,170" fill="#2a3a52"/>
+  <text id="count" x="300" y="80" text-anchor="middle" class="count"></text>
 </svg>
 <div class="pad noprint">
   <button type="button" id="left" aria-label="Влево">&larr;</button>
@@ -48,12 +51,12 @@
   {% csrf_token %}
   <input type="hidden" name="record" id="record" value="">
   <button type="button" class="primary" id="start">Начать</button>
-  <span class="mono dim" id="state">Нажмите «Начать», затем держите шарик между красными метками.</span>
+  <span class="mono dim" id="state">После «Начать» — отсчёт 3-2-1: успейте положить пальцы на ← и →.</span>
 </form>
 {{ task.physics|json_script:"move-physics" }}
 {% endif %}
-{% endblock %}
-{% block script %}
+{% endlocalize %}{% endblock %}
+{% block model_script %}{% localize off %}
 {% if not auto %}
 <script>
 {% include "ls/_move_physics.js" %}
@@ -137,15 +140,30 @@
     draw();
     requestAnimationFrame(frame);
   }
+  var countEl = document.getElementById('count');
   startBtn.addEventListener('click', function () {
+    // Предстартовый отсчёт: пальцы успевают лечь на стрелки. Сервер проверяет только нижнюю
+    // границу времени задания, поэтому задержка перед стартом ему не мешает.
     startBtn.disabled = true;
-    stateEl.textContent = 'Держите.';
-    last = performance.now();
-    running = true;
-    requestAnimationFrame(frame);
+    var n = 3;
+    function tick() {
+      if (n > 0) {
+        countEl.textContent = n;
+        stateEl.textContent = 'Пальцы на ← и →. Старт через ' + n + '…';
+        n -= 1;
+        setTimeout(tick, 1000);
+        return;
+      }
+      countEl.textContent = '';
+      stateEl.textContent = 'Держите.';
+      last = performance.now();
+      running = true;
+      requestAnimationFrame(frame);
+    }
+    tick();
   });
   draw();
 })();
 </script>
 {% endif %}
-{% endblock %}
+{% endlocalize %}{% endblock %}

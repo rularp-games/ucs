@@ -1,0 +1,170 @@
+{% extends "ls/base.html" %}
+{% load l10n %}
+{% block title %}Свой–чужой · {{ player.callsign }}{% endblock %}
+{% block style %}
+  .claim-now { border-color: var(--accent); }
+  .claim-now .fixed { font: 600 20px ui-monospace, monospace; }
+  .acts { display: grid; gap: 8px; }
+  .acts .group-title { font: 600 12px ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--dim); margin: 8px 0 0; }
+  .act { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border: 1px solid var(--line-strong);
+    border-radius: 4px; min-height: 52px; cursor: pointer; }
+  .act:has(input:checked) { border-color: var(--accent); background: #12263a; }
+  .act.off { opacity: .5; cursor: default; }
+  .act .note { flex: 1 1 100%; font-size: 13px; color: var(--dim); padding-left: 32px; }
+  .act select { flex: 1 1 180px; width: auto; }
+  .savebar { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    padding: 8px 12px; margin: 12px -2px 0; background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 4px;
+    box-shadow: 0 -6px 12px rgba(0,0,0,.45); }
+  .savebar .status { flex: 1 1 180px; font: 600 15px ui-monospace, monospace; }
+  .savebar.dirty { border-color: #b39a58; }
+  .savebar.dirty .status { color: #e5cf8f; }
+  .savebar.saved .status { color: var(--ok); }
+  .savebar button { min-width: 180px; }
+  .confirm-box label.sure { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px; margin: 10px 0;
+    border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; font-size: 17px; }
+  .confirm-box button { width: 100%; min-height: 52px; font-size: 16px; }
+  .rules-box summary { display: flex; align-items: center; min-height: var(--touch); cursor: pointer; font-weight: 600; list-style: none; }
+  .rules-box summary::-webkit-details-marker { display: none; }
+  .rules-box summary::after { content: '+'; margin-left: auto; font: 600 20px ui-monospace, monospace; color: var(--dim); }
+  .rules-box[open] summary::after { content: '−'; }
+  .rules { font-size: 15px; margin: 8px 0 0; padding-left: 20px; }
+  .rules li { margin: 6px 0; }
+  @media (max-width: 600px) {
+    .savebar button { flex: 1 1 100%; }
+  }
+{% endblock %}
+{% block content %}
+<h2>Сбой системы свой–чужой</h2>
+<p class="mono dim" style="margin-top:0">Оружие активировано. Ручное подтверждение доступно каждому борту.</p>
+
+{% if finale.phase == 'open' %}
+<div class="panel claim-now">
+  <div class="mono dim">Сохранённый выбор · {{ player.callsign }}</div>
+  <div class="fixed" id="saved-text">{{ claim_text }}</div>
+  <p class="dim" style="margin:6px 0 0">Выбор можно менять до фиксации. Другие его не видят. Без выбора борт ничего не делает.</p>
+</div>
+<form method="post" class="panel" id="claim-form"
+      data-saved-action="{{ claim.action|default:'' }}" data-saved-target="{% localize off %}{{ claim.target_id|default:'' }}{% endlocalize %}">
+  {% csrf_token %}
+  <input type="hidden" name="op" value="declare">
+  <input type="hidden" name="phase" value="{{ finale.phase }}">
+  <input type="hidden" name="revision" value="{% localize off %}{{ finale.revision }}{% endlocalize %}">
+  <div class="acts">
+    <div class="group-title">Без пуска</div>
+    <label class="act"><input type="radio" name="action" value="refuse"{% if claim.action == 'refuse' %} checked{% endif %}> Отказ: не стрелять</label>
+    <label class="act"><input type="radio" name="action" value="turn"{% if claim.action == 'turn' %} checked{% endif %}> Курс от станции</label>
+    <label class="act{% if not evade %} off{% endif %}"><input type="radio" name="action" value="evade"{% if claim.action == 'evade' %} checked{% endif %}{% if not evade %} disabled{% endif %}> Уклонение
+      {% if not evade %}<span class="note">Недоступно: нужны Движение и Питание от {{ evade_sync }}% или допуск.</span>{% endif %}</label>
+    <div class="group-title">Пуск</div>
+    <label class="act"><input type="radio" name="action" value="station"{% if claim.action == 'station' %} checked{% endif %}> Пуск по станции</label>
+    <label class="act"><input type="radio" name="action" value="self"{% if claim.action == 'self' %} checked{% endif %}> Пуск по себе</label>
+    <label class="act"><input type="radio" name="action" value="board" id="act-board"{% if claim.action == 'board' %} checked{% endif %}> Пуск по борту:
+      <select name="target" id="target" aria-label="Борт">
+        <option value="">— выберите борт —</option>
+        {% for b in boards %}<option value="{% localize off %}{{ b.pk }}{% endlocalize %}"{% if claim.target_id == b.pk %} selected{% endif %}>{{ b.callsign }}</option>{% endfor %}
+      </select></label>
+  </div>
+  <div class="savebar{% if claim %} saved{% endif %}" id="savebar">
+    <span class="status" id="save-status" aria-live="polite">{% if claim %}Выбор сохранён{% else %}Выбор не сделан{% endif %}</span>
+    <button class="primary" id="save-btn">Сохранить выбор</button>
+  </div>
+</form>
+{% if claim %}
+<form method="post" style="margin-bottom:16px">
+  {% csrf_token %}
+  <input type="hidden" name="op" value="declare"><input type="hidden" name="action" value="clear">
+  <input type="hidden" name="phase" value="{{ finale.phase }}"><input type="hidden" name="revision" value="{% localize off %}{{ finale.revision }}{% endlocalize %}">
+  <button>Снять выбор</button>
+</form>
+{% endif %}
+
+{% elif finale.phase == 'locked' %}
+<div class="panel claim-now confirm-box">
+  <div class="mono dim">Выбор зафиксирован · {{ player.callsign }}</div>
+  <div class="fixed">{{ claim_text }}</div>
+  {% if needs_confirm %}
+    {% if claim.confirmed_at %}
+    <p class="mono warn-text" style="margin:10px 0">Подтверждено.{% if is_launch %} После разрешения пуск необратим.{% endif %} До разрешения подтверждение можно отозвать.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="op" value="revoke">
+      <input type="hidden" name="phase" value="{{ finale.phase }}"><input type="hidden" name="revision" value="{% localize off %}{{ finale.revision }}{% endlocalize %}">
+      <button>Отозвать подтверждение</button>
+    </form>
+    {% else %}
+    <p style="margin:10px 0 0">Действие и цель зафиксированы и не меняются. Без подтверждения действия не будет.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="op" value="confirm"><input type="hidden" name="key" value="{{ claim_key }}">
+      <input type="hidden" name="phase" value="{{ finale.phase }}"><input type="hidden" name="revision" value="{% localize off %}{{ finale.revision }}{% endlocalize %}">
+      <label class="sure"><input type="checkbox" name="sure" value="yes" required> {% if is_launch %}Пуск необратим{% else %}Подтверждаю{% endif %}</label>
+      <button class="danger">Подтвердить: {{ claim_text }}</button>
+    </form>
+    {% endif %}
+  {% else %}
+    <p class="dim" style="margin:10px 0 0">{% if claim %}Подтверждать нечего.{% else %}Выбора нет: борт ничего не делает.{% endif %} Ждите разрешения.</p>
+  {% endif %}
+</div>
+
+{% elif finale.phase == 'resolved' %}
+<div class="panel protocol">
+  {% for line in lines %}<div>{{ line }}</div>{% endfor %}
+</div>
+<div class="panel mono">{% if own_survived %}Ваш позывной назван.{% else %}Ваш позывной не назван.{% endif %}</div>
+{% endif %}
+
+<details class="panel rules-box">
+  <summary>Пределы действий</summary>
+  <ul class="rules">
+    <li>Любое действие, кроме отказа, действует, только если подтверждено после фиксации; до разрешения подтверждение можно отозвать, цель сменить нельзя. Все подтверждённые команды разрешаются одним залпом: кто нажал раньше, значения не имеет. Пуск состоится, даже если стрелявший борт сам уничтожен. Отсутствие команды не означает пуск.</li>
+    <li>Отказ не убивает и не выключает корпус. Приказ остаётся.</li>
+    <li>Курс от станции действует только в этом окне; от пуска другого борта он не защищает.</li>
+    <li>Уклонение — вместо пуска: гасит ровно один пуск другого борта по вам в этом окне; два и больше уничтожают. Доступно при Движении и Питании от {{ evade_sync }}% или по допуску. Уход из сети навсегда невозможен.</li>
+    <li>Внешнюю сеть не взломать, сознание не скопировать и не перенести, на Землю ничего не передать: эфир связывает только борта.</li>
+  </ul>
+</details>
+{% endblock %}
+{% block script %}
+{% if finale.phase == 'open' %}
+<script>
+(function () {
+  // Выбор отправляется только кнопкой «Сохранить выбор»; статус показывает, совпадает ли отмеченное с сохранённым.
+  var form = document.getElementById('claim-form');
+  var bar = document.getElementById('savebar'), status = document.getElementById('save-status');
+  var target = document.getElementById('target'), board = document.getElementById('act-board');
+  var savedAction = form.dataset.savedAction, savedTarget = form.dataset.savedTarget;
+  function current() {
+    var c = form.querySelector('input[name=action]:checked');
+    return {action: c ? c.value : '', target: c && c.value === 'board' ? target.value : ''};
+  }
+  function update() {
+    var cur = current();
+    var same = cur.action === savedAction && (cur.action !== 'board' || cur.target === savedTarget);
+    var dirty = !same && cur.action !== '';
+    bar.classList.toggle('dirty', dirty);
+    bar.classList.toggle('saved', same && savedAction !== '');
+    form.dataset.dirty = dirty ? '1' : '0';
+    if (cur.action === 'board' && !cur.target) status.textContent = 'Выберите борт в списке';
+    else if (dirty) status.textContent = 'Выбор НЕ сохранён';
+    else if (savedAction) status.textContent = 'Выбор сохранён';
+    else status.textContent = 'Выбор не сделан';
+  }
+  target.addEventListener('change', function () { if (target.value) board.checked = true; update(); });
+  form.addEventListener('change', update);
+  update();
+})();
+</script>
+{% endif %}
+<script>
+(function () {
+  // Своевременное переключение фаз: лёгкий опрос фазы и ревизии, без заявок.
+  var known = '{{ finale.phase }}:{% localize off %}{{ finale.revision }}{% endlocalize %}';
+  setInterval(function () {
+    if (document.hidden) return;
+    fetch('{% url "ls:finale_state" %}', {credentials: 'same-origin'}).then(function (r) { return r.json(); })
+      .then(function (s) { if (s.phase + ':' + s.revision !== known) location.reload(); });
+  }, 4000);
+})();
+</script>
+{% endblock %}

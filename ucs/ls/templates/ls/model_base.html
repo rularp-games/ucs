@@ -1,24 +1,70 @@
 {% extends "ls/base.html" %}
 {% block title %}{{ param_title }} · {{ model_title }}{% endblock %}
 {% block content %}
-<div class="row">
+<div class="model-head">
   <h2 class="grow" style="margin:0">{{ param_title }} · {{ model_title }}</h2>
   <span class="mono dim">{{ value }}%</span>
   <a class="btn" href="{% url 'ls:post' %}">К посту</a>
 </div>
-<div class="bar {{ mode }}" style="margin:10px 0 18px"><i style="width:{{ value }}%"></i></div>
+<div class="bar {{ mode }}" style="margin:8px 0 14px"><i style="width:{{ value }}%"></i></div>
 {% if auto %}
   <div class="panel auto mono">Автоматика<div class="dim" style="font-size:14px;margin-top:8px">Действий не требуется.</div></div>
 {% else %}
+  {% if capped %}<p class="cap-note mono">Предел калибровки на этом этапе: процент сейчас не растёт. Задачу можно пройти для тренировки или выбрать другую работу.</p>{% endif %}
   {% if short %}<p class="tag" style="display:inline-block">сокращённый вариант</p>{% endif %}
   {% if instruction %}
-  <div class="panel instr"><strong class="mono">Инструкция.</strong> {% block instruction %}{% endblock %}</div>
+  <details class="panel instr" id="instr" data-param="{{ param }}" open>
+    <summary><strong class="mono">Инструкция</strong><span class="dim instr-hint"> — нажмите, чтобы свернуть или развернуть</span></summary>
+    <div class="instr-body">{% block instruction %}{% endblock %}</div>
+  </details>
   {% endif %}
   {% block task %}{% endblock %}
-  <form method="post" class="noprint" style="margin-top:24px">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="refuse">
-    <button class="danger refuse">Отказ</button>
-  </form>
+  <details class="refuse-box noprint keep-off">
+    <summary class="refuse-open">Отказаться от задачи…</summary>
+    <div class="refuse-body">
+      <p>Отказ снимает эту задачу и снижает параметр «{{ param_title }}» на <strong>25%</strong> (не ниже нуля). Отказ не обязателен.</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="refuse">
+        <button class="danger refuse">Подтвердить отказ: −25%</button>
+      </form>
+    </div>
+  </details>
 {% endif %}
+{% endblock %}
+{% block style %}
+  .model-head { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+  .cap-note { border-left: 4px solid #b39a58; background: var(--panel); padding: 8px 12px; margin: 0 0 12px; font-size: 14px; color: #e5cf8f; }
+  .instr summary { display: flex; flex-wrap: wrap; align-items: center; min-height: var(--touch); cursor: pointer; list-style: none; }
+  .instr summary::-webkit-details-marker { display: none; }
+  .instr summary::after { content: '−'; margin-left: auto; font: 600 20px ui-monospace, monospace; color: var(--dim); }
+  .instr:not([open]) summary::after { content: '+'; }
+  .instr[open] .instr-hint { display: none; }
+  .instr:not([open]) { padding-top: 6px; padding-bottom: 6px; }
+  .instr-body { margin-top: 6px; }
+  .refuse-box { margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  .refuse-open { display: inline-flex; align-items: center; min-height: var(--touch); padding: 0 14px; cursor: pointer;
+    border: 1px solid var(--warn); border-radius: 3px; color: #e0a3a1; list-style: none; font: 500 15px ui-monospace, monospace; }
+  .refuse-open::-webkit-details-marker { display: none; }
+  .refuse-box[open] .refuse-open { opacity: .7; }
+  .refuse-body { margin-top: 10px; max-width: 520px; }
+  .refuse-body p { margin: 0 0 10px; }
+  {% block model_style %}{% endblock %}
+{% endblock %}
+{% block script %}
+{% if instruction %}
+<script>
+(function () {
+  // Инструкция раскрыта в первой задаче ветки; в повторных — свёрнута, чтобы поле было ближе.
+  var d = document.getElementById('instr');
+  if (!d) return;
+  var key = 'ls-instr-' + d.dataset.param;
+  try {
+    if (sessionStorage.getItem(key)) d.open = false;
+    sessionStorage.setItem(key, '1');
+  } catch (e) { /* без хранилища инструкция остаётся раскрытой */ }
+})();
+</script>
+{% endif %}
+{% block model_script %}{% endblock %}
 {% endblock %}

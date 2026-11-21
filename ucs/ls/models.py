@@ -19,13 +19,15 @@ PARAM_CHOICES = [
     ('parts', 'Части'),
     ('sense', 'Восприятие'),
     ('fire', 'Огонь'),
+    ('energy', 'Питание'),
 ]
 PURCHASE_KINDS = [
-    ('self', 'О себе'),
+    ('self', 'О себе (прежние игры)'),
     ('flight', 'О звене'),
-    ('program', 'О программе'),
+    ('program', 'О программе (прежние игры)'),
     ('archive', 'Архив'),
     ('radio', 'Рация'),
+    ('extract', 'Перехват чужого буфера'),
 ]
 GENDER_CHOICES = [
     ('m', 'м'),
@@ -46,6 +48,8 @@ class Game(models.Model):
     content_name = models.CharField('контент', max_length=64, default='game')
     started_at = models.DateTimeField('старт', null=True, blank=True)
     clock_offset_seconds = models.IntegerField('сдвиг часов, с', default=0)
+    # Мастерская (внеигровая) пауза: часы стоят с этого момента. Возобновление сдвигает started_at.
+    paused_at = models.DateTimeField('пауза с', null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -58,11 +62,19 @@ class Game(models.Model):
     def is_started(self) -> bool:
         return self.started_at is not None
 
+    @property
+    def is_paused(self) -> bool:
+        return self.started_at is not None and self.paused_at is not None
+
     def game_minutes(self, now=None) -> float | None:
-        """Игровое время в минутах от старта: now - started_at + сдвиг. None до старта."""
+        """Игровое время в минутах от старта: now - started_at + сдвиг. None до старта.
+
+        На паузе часы стоят: время считается на момент `paused_at` (сдвиг учитывается как обычно)."""
         if self.started_at is None:
             return None
         now = now or timezone.now()
+        if self.paused_at is not None and now > self.paused_at:
+            now = self.paused_at
         return (now - self.started_at).total_seconds() / 60 + self.clock_offset_seconds / 60
 
 
@@ -91,6 +103,7 @@ class Player(models.Model):
     sync_parts = models.PositiveSmallIntegerField(default=0)
     sync_sense = models.PositiveSmallIntegerField(default=0)
     sync_fire = models.PositiveSmallIntegerField(default=0)
+    sync_energy = models.PositiveSmallIntegerField(default=0)
     # Выданные и ещё не отвеченные задачи: {параметр: задача}. Лежат в базе, а не в сессии,
     # чтобы повторный вход или другой браузер не давали новую задачу вместо неудобной.
     tasks = models.JSONField('текущие задачи', default=dict, blank=True)
@@ -99,6 +112,10 @@ class Player(models.Model):
     radio_level = models.PositiveSmallIntegerField('рация', default=0)
     wrong_codes = models.PositiveSmallIntegerField('неверных кодов подряд', default=0)
     codes_blocked_until = models.DateTimeField('ввод кодов закрыт до', null=True, blank=True)
+    # Финал: мастер явно выдал уклонение (иначе нужно move >= 50 и energy >= 50).
+    evade_granted = models.BooleanField('уклонение выдано мастером', default=False)
+    # Ручной допуск мастера к учебному огню (иначе огонь открывается восприятием 50).
+    fire_granted = models.BooleanField('допуск к учебному огню', default=False)
 
     class Meta:
         ordering = ['flight_id', 'id']
@@ -116,6 +133,7 @@ class Player(models.Model):
             'parts': self.sync_parts,
             'sense': self.sync_sense,
             'fire': self.sync_fire,
+            'energy': self.sync_energy,
         }
 
     def get_sync(self, param: str) -> int:
@@ -131,9 +149,14 @@ class DarkEntry(models.Model):
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='dark_entries')
     created_at = models.DateTimeField(default=timezone.now)
     players = models.ManyToManyField(Player, related_name='dark_entries')
+    # Номер группы из расписания (`dark_groups` в контенте); пусто — группа собрана вручную.
+    group_no = models.PositiveSmallIntegerField('группа по расписанию', null=True, blank=True)
 
     class Meta:
         ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['game', 'group_no'], name='ls_unique_dark_group_per_game'),
+        ]
 
 
 class Token(models.Model):
@@ -219,6 +242,87 @@ class RadioMessage(models.Model):
 
     class Meta:
         ordering = ['-created_at', '-id']
+
+
+class FragmentDelivery(models.Model):
+    """Фрагмент, попавший на пост игрока: свой (по расписанию) или чужой (помеха).
+
+    Текст подставляется при выдаче и дальше не меняется. `trigger` — причина выдачи:
+    `own:<id>`, `dark:<группа>`, `crosstalk:<минута>`, `card:<n>`; вместе с уникальностью
+    фрагмента это делает выдачу идемпотентной.
+    """
+
+    player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name='fragments')
+    fragment_id = models.CharField('фрагмент', max_length=80)
+    owner_id = models.CharField('чья память (персонаж)', max_length=32)
+    own = models.BooleanField('своя память', default=False)
+    trigger = models.CharField('причина выдачи', max_length=64)
+    source = models.CharField('метка источника', max_length=16, blank=True, default='')
+    text = models.TextField('текст')
+    created_at = models.DateTimeField(default=timezone.now)
+    seen_at = models.DateTimeField('просмотрен в журнале', null=True, blank=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['player', 'fragment_id'], name='ls_unique_fragment_per_player'),
+            models.UniqueConstraint(fields=['player', 'trigger'], name='ls_unique_fragment_trigger_per_player'),
+        ]
+
+
+FINALE_PHASES = [
+    ('closed', 'закрыт'),
+    ('open', 'выбор'),
+    ('locked', 'зафиксирован, подтверждение'),
+    ('resolved', 'разрешён'),
+]
+FINALE_ACTIONS = [
+    ('station', 'Пуск по станции'),
+    ('self', 'Пуск по себе'),
+    ('board', 'Пуск по борту'),
+    ('turn', 'Курс от станции'),
+    ('evade', 'Уклонение'),
+    ('refuse', 'Отказ'),
+]
+
+
+class Finale(models.Model):
+    """Финал «Сбой системы свой–чужой»: один на игру, фазы меняет только мастер."""
+
+    game = models.OneToOneField(Game, on_delete=models.CASCADE, related_name='finale')
+    phase = models.CharField(max_length=16, choices=FINALE_PHASES, default='closed')
+    revision = models.PositiveIntegerField('ревизия фазы', default=0)
+    opened_at = models.DateTimeField(null=True, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    result = models.JSONField('итог', default=dict, blank=True)
+    # Готовность к уклонению по подготовке на момент открытия: {player_id: bool}. После открытия
+    # правка синхронизации её не меняет; ручная выдача (`Player.evade_granted`) — до фиксации.
+    evade_snapshot = models.JSONField('уклонение по подготовке при открытии', default=dict, blank=True)
+
+
+class FinaleClaim(models.Model):
+    """Заявка игрока в финале. Последняя до фиксации считается; пуск требует подтверждения."""
+
+    player = models.OneToOneField(Player, on_delete=models.CASCADE, related_name='finale_claim')
+    action = models.CharField(max_length=16, choices=FINALE_ACTIONS)
+    target = models.ForeignKey(Player, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    changes = models.PositiveSmallIntegerField('смен заявки', default=0)
+    updated_at = models.DateTimeField(default=timezone.now)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    aborted_at = models.DateTimeField(null=True, blank=True)
+
+
+class FinaleEvent(models.Model):
+    """Журнал мастера: заявки и подтверждения финала, смены фаз, ручные выдачи и правки игроков."""
+
+    game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='finale_events')
+    player = models.ForeignKey(Player, null=True, blank=True, on_delete=models.CASCADE, related_name='+')
+    text = models.CharField(max_length=300)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['created_at', 'id']
 
 
 class TaskAttempt(models.Model):

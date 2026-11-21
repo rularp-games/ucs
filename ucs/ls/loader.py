@@ -18,14 +18,31 @@ DEFAULT_CONTENT = 'game'
 
 SYMBOL_KEYS = ('circle', 'square', 'triangle', 'cross', 'star')
 MEMORY_TYPES = ('name', 'memory', 'link', 'body', 'death', 'arrival')
-FREE_MEMORY_TYPES = ('name', 'memory')        # пакеты № 1 и № 2: бесплатно, без выбора
-MEMORY_THEMES = ('link', 'body', 'death', 'arrival')   # темы, которые игрок выбирает за карту
+FREE_MEMORY_TYPES = MEMORY_TYPES               # все шесть личных фрагментов выдаются бесплатно по расписанию
+MEMORY_THEMES = ('link', 'body', 'death', 'arrival')   # прежние темы за карту (для покупок старых игр)
 MEMORY_THEME_TITLES = {
     'link': 'Связь',
     'body': 'Тело',
     'death': 'Смерть',
     'arrival': 'Попадание',
 }
+# Общее расписание раскрытия личных фрагментов, минуты от начала рассадки. Пакет с 0 виден и до «Старта».
+DEFAULT_MEMORY_SCHEDULE = {'name': 0, 'memory': 18, 'link': 35, 'body': 45, 'death': 55, 'arrival': 70}
+GUARANTEED_BY = 80                              # к этой минуте все шесть личных фрагментов обязаны быть открыты
+DEFAULT_SCHEDULE = {
+    'memory': DEFAULT_MEMORY_SCHEDULE,
+    'dark_window': 6,           # окно темноты вместе с сопровождением; чужая помеха — после возврата
+    'crosstalk': [50, 90],      # общие перекрёстные помехи: каждому по одному чужому фрагменту
+    'tech_note': 116,           # техническая справка о пределах финала (канон: 116–120)
+    'final': 120,               # «Сбой системы свой–чужой»
+    'game_end': 125,
+    'debrief_end': 145,
+}
+EXTRA_ID = re.compile(r'^[a-z0-9][a-z0-9_-]*$')
+DARK_ENTRIES_PER_PLAYER = 6     # у каждого шесть уходов в темноту
+DARK_MAX_PER_FLIGHT = 2         # в группе не больше двух человек из одного звена
+DARK_FLIGHTS_PER_GROUP = 3      # в группе люди из трёх звеньев (если звеньев в контенте три и больше)
+DARK_MAX_PARALLEL = 2           # одновременно в темноте не больше двух групп (две зоны)
 DOSSIER_PART_TITLES = {'life': 'Жизнь', 'death': 'Смерть', 'arrival': 'Попадание'}
 DOSSIER_PARTS = ('life', 'death', 'arrival')
 PROGRAM_SIZE = 8
@@ -76,6 +93,7 @@ class Character:
     dossier: dict[str, str]
     gender: str                             # исходный пол роли, 'm' или 'f'
     names: dict[str, str]                   # полное имя по полу: {'m': ..., 'f': ...}
+    extras: tuple['Extra', ...] = ()        # дополнительные фрагменты: пул чужих помех
 
     def memory_pack(self, pack_type: str) -> MemoryPack:
         """Пакет памяти по типу: name, memory, link, body, death или arrival."""
@@ -83,6 +101,36 @@ class Character:
             if pack.type == pack_type:
                 return pack
         raise KeyError(pack_type)
+
+
+@dataclass(frozen=True)
+class Extra:
+    """Дополнительный фрагмент роли: попадает другим как чужая помеха, владельцу не выдаётся."""
+
+    id: str                                 # полный id: `<персонаж>/<id из YAML>`
+    owner: str
+    text: str
+    not_before: int
+
+
+@dataclass(frozen=True)
+class DarkGroup:
+    """Группа темноты из расписания: номер, минута вызова, позывные."""
+
+    no: int
+    at: int
+    callsigns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Schedule:
+    memory: dict[str, int]
+    dark_window: int
+    crosstalk: tuple[int, ...]
+    tech_note: int
+    final: int
+    game_end: int
+    debrief_end: int
 
 
 @dataclass(frozen=True)
@@ -134,6 +182,8 @@ class Content:
     program_questions: tuple[ProgramQuestion, ...]
     flights: tuple[FlightDef, ...]
     archive: tuple[ArchiveEntry, ...]
+    schedule: Schedule = None               # type: ignore[assignment]
+    dark_groups: tuple[DarkGroup, ...] = ()
 
     @property
     def free_program(self) -> tuple[ProgramPack, ...]:
@@ -181,6 +231,12 @@ class Content:
         """Записи, доступные по карте, в порядке очереди."""
         return tuple(sorted((e for e in self.archive if e.queue is not None), key=lambda e: e.queue))
 
+    def dark_group(self, no: int) -> DarkGroup | None:
+        for group in self.dark_groups:
+            if group.no == no:
+                return group
+        return None
+
 
 def _require(cond: bool, message: str) -> None:
     if not cond:
@@ -191,27 +247,43 @@ def _parse_memory(char_id: str, raw: list) -> tuple[MemoryPack, ...]:
     packs = []
     seen: set[str] = set()
     for item in raw:
+        # `not_before` у пакетов памяти устарел: время задаёт общее `schedule.memory`.
         pack = MemoryPack(
             id=str(item['id']),
             type=str(item['type']),
             text=str(item['text']).strip(),
-            not_before=item.get('not_before'),
         )
         _require(pack.type in MEMORY_TYPES, f'{char_id}/{pack.id}: неизвестный тип «{pack.type}»')
         _require(pack.id not in seen, f'{char_id}: повтор пакета {pack.id}')
-        _require(pack.not_before is None or isinstance(pack.not_before, int),
-                 f'{char_id}/{pack.id}: not_before должен быть числом минут или null')
         _require(bool(pack.text), f'{char_id}/{pack.id}: пустой текст')
         seen.add(pack.id)
         packs.append(pack)
     _require([p.type for p in packs] == list(MEMORY_TYPES),
              f'{char_id}: пакеты памяти должны идти в порядке {", ".join(MEMORY_TYPES)}')
-    for pack in packs:
-        if pack.type in MEMORY_THEMES:
-            _require(pack.not_before is not None, f'{char_id}/{pack.id}: у темы «{pack.type}» нужен замок not_before')
-        else:
-            _require(pack.not_before is None, f'{char_id}/{pack.id}: бесплатный пакет не имеет замка')
     return tuple(packs)
+
+
+def _int(value, where: str, low: int = 0, high: int | None = None) -> int:
+    _require(isinstance(value, int) and not isinstance(value, bool), f'{where}: нужно целое число')
+    _require(value >= low and (high is None or value <= high), f'{where}: число вне диапазона')
+    return value
+
+
+def _parse_extras(char_id: str, raw) -> tuple[Extra, ...]:
+    _require(raw is None or isinstance(raw, list), f'{char_id}: extras должен быть списком')
+    extras = []
+    seen: set[str] = set()
+    for item in raw or []:
+        _require(isinstance(item, dict), f'{char_id}: элемент extras должен быть словарём')
+        local = str(item.get('id', ''))
+        _require(bool(EXTRA_ID.match(local)), f'{char_id}: id доп. фрагмента «{local}» вида [a-z0-9][a-z0-9_-]*')
+        _require(local not in seen, f'{char_id}: повтор доп. фрагмента {local}')
+        seen.add(local)
+        text = str(item.get('text') or '').strip()
+        _require(bool(text), f'{char_id}/{local}: пустой текст')
+        not_before = _int(item.get('not_before'), f'{char_id}/{local}: not_before', 0, 119)
+        extras.append(Extra(id=f'{char_id}/{local}', owner=char_id, text=text, not_before=not_before))
+    return tuple(extras)
 
 
 def _parse_character(item: dict, symbols: dict[str, str]) -> Character:
@@ -230,7 +302,7 @@ def _parse_character(item: dict, symbols: dict[str, str]) -> Character:
     _require(all(names.values()), f'{char_id}: names должны содержать имена m и f')
     return Character(id=char_id, callsign=str(item['callsign']), symbol=symbol,
                      memory=memory, dossier=dossier,
-                     gender=gender, names=names)
+                     gender=gender, names=names, extras=_parse_extras(char_id, item.get('extras')))
 
 
 def _parse_flights(raw: list, symbols: dict[str, str]) -> tuple[FlightDef, ...]:
@@ -324,6 +396,74 @@ def _check_all_marks(flights: tuple[FlightDef, ...], program: tuple[ProgramPack,
         check_gender_marks(p.text, callsigns, f'программа {p.id}')
     for e in archive:
         check_gender_marks(e.text, callsigns, f'архив {e.code}')
+    for f in flights:
+        for c in f.characters:
+            for extra in c.extras:
+                check_gender_marks(extra.text, callsigns, extra.id)
+                _require(c.callsign not in GENDER_MARK.sub('', extra.text),
+                         f'{extra.id}: чужая помеха не называет позывной владельца')
+
+
+def _parse_schedule(raw) -> Schedule:
+    raw = dict(raw or {})
+    data = {**DEFAULT_SCHEDULE, **raw}
+    memory = {**DEFAULT_MEMORY_SCHEDULE, **dict(data['memory'] or {})}
+    _require(set(memory) == set(MEMORY_TYPES), 'schedule.memory: нужны ровно типы ' + ', '.join(MEMORY_TYPES))
+    times = [_int(memory[t], f'schedule.memory.{t}') for t in MEMORY_TYPES]
+    _require(times == sorted(times), 'schedule.memory: время должно идти по порядку типов')
+    _require(times[-1] <= GUARANTEED_BY, f'schedule.memory: все личные фрагменты открываются к {GUARANTEED_BY}-й минуте')
+    crosstalk = tuple(_int(m, 'schedule.crosstalk') for m in data['crosstalk'] or [])
+    schedule = Schedule(memory=memory, dark_window=_int(data['dark_window'], 'schedule.dark_window', 1, 30),
+                        crosstalk=tuple(sorted(set(crosstalk))),
+                        tech_note=_int(data['tech_note'], 'schedule.tech_note'),
+                        final=_int(data['final'], 'schedule.final'),
+                        game_end=_int(data['game_end'], 'schedule.game_end'),
+                        debrief_end=_int(data['debrief_end'], 'schedule.debrief_end'))
+    _require(schedule.tech_note < schedule.final < schedule.game_end < schedule.debrief_end,
+             'schedule: tech_note < final < game_end < debrief_end')
+    _require(all(m < schedule.final for m in schedule.crosstalk), 'schedule.crosstalk: помехи до финала')
+    return schedule
+
+
+def _parse_dark_groups(raw, flights: tuple[FlightDef, ...], schedule: Schedule) -> tuple[DarkGroup, ...]:
+    """Расписание темноты: группы по пять из трёх звеньев (не больше двух от звена), одни и те же
+    люди не в двух окнах сразу, не больше двух окон одновременно, у каждого ровно шесть уходов."""
+    callsigns = [c.callsign for f in flights for c in f.characters]
+    flight_of = {c.callsign: n for n, f in enumerate(flights) for c in f.characters}
+    need_flights = min(DARK_FLIGHTS_PER_GROUP, len(flights))
+    groups = []
+    for n, item in enumerate(raw or [], start=1):
+        at = _int(item.get('at'), f'dark_groups[{n}].at')
+        members = tuple(str(x) for x in item.get('callsigns') or ())
+        _require(len(members) == FLIGHT_SIZE, f'группа {n}: нужно {FLIGHT_SIZE} позывных')
+        _require(len(set(members)) == len(members), f'группа {n}: повтор позывного')
+        for cs in members:
+            _require(cs in callsigns, f'группа {n}: неизвестный позывной «{cs}»')
+        per_flight = [sum(flight_of[cs] == f for cs in members) for f in range(len(flights))]
+        _require(sum(1 for k in per_flight if k) >= need_flights,
+                 f'группа {n}: нужны люди из {need_flights} звеньев')
+        _require(max(per_flight) <= DARK_MAX_PER_FLIGHT,
+                 f'группа {n}: больше {DARK_MAX_PER_FLIGHT} человек из одного звена')
+        if groups:
+            _require(at > groups[-1].at, f'группа {n}: время должно расти')
+        if len(groups) >= DARK_MAX_PARALLEL:
+            earlier = groups[-DARK_MAX_PARALLEL]
+            _require(at >= earlier.at + schedule.dark_window,
+                     f'группа {n}: одновременно в темноте больше {DARK_MAX_PARALLEL} групп (с группой {earlier.no})')
+        for prev in groups:
+            if at < prev.at + schedule.dark_window:
+                both = set(prev.callsigns) & set(members)
+                _require(not both, f'группа {n}: {", ".join(sorted(both))} ещё в темноте с группой {prev.no}')
+        groups.append(DarkGroup(no=n, at=at, callsigns=members))
+    if groups:
+        _require(groups[-1].at + schedule.dark_window <= schedule.final,
+                 'dark_groups: последняя группа должна вернуться до финала')
+        counts = {cs: sum(cs in g.callsigns for g in groups) for cs in callsigns}
+        _require(set(counts.values()) == {DARK_ENTRIES_PER_PLAYER},
+                 f'dark_groups: у каждого должно быть ровно {DARK_ENTRIES_PER_PLAYER} уходов')
+        _require(len(groups) == len(callsigns) * DARK_ENTRIES_PER_PLAYER // FLIGHT_SIZE,
+                 'dark_groups: неверное число групп')
+    return tuple(groups)
 
 
 def parse_content(data: dict, name: str = DEFAULT_CONTENT) -> Content:
@@ -345,6 +485,8 @@ def parse_content(data: dict, name: str = DEFAULT_CONTENT) -> Content:
     flights = _parse_flights(data.get('flights') or [], symbols)
     archive = _parse_archive(data.get('archive') or [])
     _check_all_marks(flights, program, archive)
+    schedule = _parse_schedule(data.get('schedule'))
+    dark_groups = _parse_dark_groups(data.get('dark_groups'), flights, schedule)
 
     return Content(
         name=name,
@@ -355,6 +497,8 @@ def parse_content(data: dict, name: str = DEFAULT_CONTENT) -> Content:
         program_questions=questions,
         flights=flights,
         archive=archive,
+        schedule=schedule,
+        dark_groups=dark_groups,
     )
 
 
