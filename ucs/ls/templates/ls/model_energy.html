@@ -1,10 +1,13 @@
 {% extends "ls/model_base.html" %}
 {% load l10n %}
-{% block instruction %}Питания на всё не хватает. Выставьте каждой подсистеме уровень 0–3 так, чтобы нагрузка шины была в пределах, тепло не превышало охлаждения и выполнялись требования сцены. Подходящих раскладок несколько: годится любая. Итоги шины, тепла и охлаждения считаются сами, с учётом неисправности.{% endblock %}
+{% block instruction %}Распределите питание между подсистемами: 0 — выключена, 1–3 — уровень работы. Чем выше уровень, тем больше расход питания и тепла. Радиаторы тоже расходуют питание, но увеличивают охлаждение. Нужно одновременно выполнить требования сцены, попасть в диапазон расхода питания и отвести всё тепло. Верхнего порога охлаждения нет; равенство на границах допустимо. Итоги и проверки обновляются при каждом переключении. Подходящих раскладок несколько.{% endblock %}
 {% block model_style %}
   .scene { font-size: 16px; }
   .scene ul { margin: 6px 0 0; padding-left: 18px; }
   .fault { color: var(--warn-ink); }
+  .requirement-state { font-size: 14px; }
+  .good { color: var(--ok); }
+  .bad { color: var(--warn-ink); }
   .erows { display: grid; gap: 8px; margin-bottom: 12px; }
   .erow { display: grid; grid-template-columns: minmax(150px, 1fr) auto; gap: 6px 14px; align-items: center;
     background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; }
@@ -43,12 +46,16 @@
   <div class="mono dim">Сцена</div>
   <strong>{{ task.scene_title }}</strong>
   <ul>
-    {% for line in reqs %}<li>{{ line }}</li>{% endfor %}
-    <li>Нагрузка шины: от {{ task.floor }} до {{ task.budget }}</li>
+    {% for check in energy_checks %}<li>{{ check.label }} <span class="requirement-state" data-requirement="{{ forloop.counter0 }}"></span></li>{% endfor %}
+    <li>Расход питания (шина): от {{ task.floor }} до {{ task.budget }} включительно</li>
     <li>Охлаждение: {{ task.base_cool }} + {{ task.cool_per }} за каждый уровень радиаторов{% if task.reserve %}; держать запас {{ task.reserve }}{% endif %}</li>
+    <li>Тепло не больше охлаждения{% if task.reserve %} минус запас {{ task.reserve }}{% endif %}. Равенство допустимо. Верхнего порога охлаждения нет.</li>
     {% if fault_title %}<li class="fault">Неисправность: {{ fault_title }} — тепло на 1 больше табличного на каждый уровень (в итогах уже учтено)</li>{% endif %}
   </ul>
 </div>
+{{ energy_checks|json_script:"energy-checks" }}
+{{ coeffs|json_script:"energy-coefficients" }}
+{{ energy_option_values|json_script:"energy-option-values" }}
 {% if energy_options %}
 <form method="post" id="answer-form">
   {% csrf_token %}
@@ -59,7 +66,7 @@
       <input type="radio" name="answer" value="o{{ o.index }}" required>
       <strong>Раскладка {{ o.letter }}</strong>
       <span class="levels">{% for l in o.levels %}{{ l.title }} {{ l.value }}{% if not forloop.last %} · {% endif %}{% endfor %}</span>
-      <span class="sum">шина {{ o.power }} · тепло {{ o.heat }} · охлаждение {{ o.cooling }}</span>
+      <span class="sum">питание {{ o.power }} · тепло {{ o.heat }} · охлаждение {{ o.cooling }}</span>
     </label>
     {% endfor %}
   </div>
@@ -73,8 +80,8 @@
        data-lo="{{ r.lo }}" data-hi="{{ r.hi }}" data-radiator="{% if r.radiator %}1{% else %}0{% endif %}">
     <div>
       <div class="e-name">{{ r.title }}</div>
-      <div class="e-coef">за уровень: шина {{ r.power }} · {% if r.radiator %}охлаждение +{{ task.cool_per }}{% else %}тепло {% if r.heat_real is not None %}{{ r.heat_real }}{% else %}{{ r.heat }}{% endif %}{% if r.fault %} (с неисправностью){% endif %}{% endif %}</div>
-      <div class="e-now" aria-live="off">сейчас: <span class="now">шина 0</span></div>
+      <div class="e-coef">за уровень: питание {{ r.power }} · {% if r.radiator %}охлаждение +{{ task.cool_per }}{% else %}тепло {% if r.heat_real is not None %}{{ r.heat_real }}{% else %}{{ r.heat }}{% endif %}{% if r.fault %} (с неисправностью){% endif %}{% endif %}</div>
+      <div class="e-now" aria-live="off">сейчас: <span class="now">питание 0</span></div>
     </div>
     <div class="lv" role="radiogroup" aria-label="Уровень: {{ r.title }}">
       {% for v in levels %}<label><input type="radio" name="lv-{{ r.key }}" value="{{ v }}"{% if v == 0 %} checked{% endif %}><span>{{ v }}</span></label>{% endfor %}
@@ -82,73 +89,95 @@
   </div>
   {% endfor %}
 </div>
-{% if show_totals is not False %}
-<div class="panel totals" id="totals" data-floor="{{ task.floor }}" data-budget="{{ task.budget }}" data-base="{{ task.base_cool }}"
-     data-per="{{ task.cool_per }}" data-reserve="{{ task.reserve }}" data-check="{% if live_check %}1{% else %}0{% endif %}">
-  <span>шина <b id="t-power">0</b> <span class="dim">нужно {{ task.floor }}–{{ task.budget }}</span></span>
-  <span>тепло <b id="t-heat">0</b> <span class="dim">допустимо ≤ <span id="t-limit">0</span></span></span>
-  <span>охлаждение <b id="t-cool">0</b></span>
-  {% if live_check %}<span id="t-reqs"></span>{% endif %}
-</div>
-{% endif %}
 <form method="post" id="answer-form" class="row" style="margin-top:14px">
   {% csrf_token %}
   <input type="hidden" name="answer" id="answer" value="">
   <button class="primary">Подать питание</button>
 </form>
 {% endif %}
+<div class="panel totals" id="totals" data-floor="{{ task.floor }}" data-budget="{{ task.budget }}" data-base="{{ task.base_cool }}"
+     data-per="{{ task.cool_per }}" data-reserve="{{ task.reserve }}" data-check="{% if live_check %}1{% else %}0{% endif %}">
+  <span>питание <b id="t-power">0</b> <span class="dim">нужно {{ task.floor }}–{{ task.budget }} включительно</span> <span id="t-power-state"></span></span>
+  <span>тепло <b id="t-heat">0</b> <span class="dim">допустимо ≤ <span id="t-limit">0</span></span></span>
+  <span>охлаждение <b id="t-cool">0</b></span>
+  <span id="t-reqs"></span>
+  <span id="t-ready" role="status" aria-live="polite"></span>
+</div>
 {% endif %}
 {% endlocalize %}{% endblock %}
 {% block model_script %}
-{% if not auto and energy_options %}
+{% if not auto %}
 <script>
 (function () {
-  // 75%: сначала выбор раскладки, затем отдельное подтверждение кнопкой.
-  var form = document.getElementById('answer-form'), btn = document.getElementById('submit-opt');
-  form.addEventListener('change', function () { btn.disabled = !form.querySelector('input[name=answer]:checked'); });
-})();
-</script>
-{% elif not auto %}
-<script>
-(function () {
-  // Итоги считаются всегда и точно (тепло — с неисправностью). Подсветка «в пределах / нет» —
-  // только на ступени с подсказками (data-check).
+  // Проверки соответствуют серверу: обе границы питания включены, тепло <= охлаждение - запас.
   var rows = Array.prototype.slice.call(document.querySelectorAll('#erows .erow'));
   var totals = document.getElementById('totals');
-  function num(v) { return String(v).split('+').reduce(function (a, b) { return a + parseInt(b, 10); }, 0); }
+  var checks = JSON.parse(document.getElementById('energy-checks').textContent);
+  var coeffs = JSON.parse(document.getElementById('energy-coefficients').textContent);
+  var optionValues = JSON.parse(document.getElementById('energy-option-values').textContent);
+  var form = document.getElementById('answer-form'), optionButton = document.getElementById('submit-opt');
   function level(row) {
     var c = row.querySelector('input:checked');
     return c ? parseInt(c.value, 10) : 0;
   }
   function sync() {
     var levels = rows.map(level);
-    document.getElementById('answer').value = levels.join(',');
-    var power = 0, heat = 0, reqOk = true;
-    var base = totals ? parseInt(totals.dataset.base, 10) : 0, per = totals ? parseInt(totals.dataset.per, 10) : 0;
-    var cool = base;
-    rows.forEach(function (row, i) {
-      var v = levels[i], d = row.dataset, rp = num(d.power) * v, rh = num(d.heat) * v;
-      power += rp; heat += rh;
+    var power = 0, heat = 0, met = 0, byKey = {};
+    if (optionButton) {
+      var selected = form.querySelector('input[name=answer]:checked');
+      optionButton.disabled = !selected;
+      if (!selected) {
+        document.getElementById('t-ready').textContent = 'Выберите раскладку, чтобы проверить условия.';
+        return;
+      }
+      byKey = optionValues[parseInt(selected.value.slice(1), 10)];
+    } else {
+      document.getElementById('answer').value = levels.join(',');
+      rows.forEach(function (row, i) { byKey[row.dataset.key] = levels[i]; });
+    }
+    var per = coeffs.cool_per, cool = coeffs.base_cool;
+    Object.keys(coeffs.power).forEach(function (key) {
+      power += coeffs.power[key] * byKey[key];
+      heat += coeffs.heat[key] * byKey[key];
+    });
+    cool += per * (byKey.radiators || 0);
+    rows.forEach(function (row) {
+      var d = row.dataset, v = byKey[d.key], rp = coeffs.power[d.key] * v, rh = coeffs.heat[d.key] * v;
       var now = row.querySelector('.now');
-      if (d.radiator === '1') { cool += per * v; now.textContent = 'шина ' + rp + ' · охлаждение +' + per * v; }
-      else now.textContent = 'шина ' + rp + ' · тепло ' + rh;
-      if (v < parseInt(d.lo, 10) || v > parseInt(d.hi, 10)) reqOk = false;
+      if (d.radiator === '1') { now.textContent = 'питание ' + rp + ' · охлаждение +' + per * v; }
+      else now.textContent = 'питание ' + rp + ' · тепло ' + rh;
+    });
+    checks.forEach(function (rule, i) {
+      var v = byKey[rule.key];
+      var ok = rule.other ? v >= byKey[rule.other] :
+        (rule.lo === null || v >= rule.lo) && (rule.hi === null || v <= rule.hi);
+      if (ok) met++;
+      var marker = document.querySelector('[data-requirement="' + i + '"]');
+      marker.textContent = ok ? '— выполнено' : '— не выполнено';
+      marker.className = 'requirement-state ' + (ok ? 'good' : 'bad');
     });
     if (!totals) return;
-    var check = totals.dataset.check === '1';
-    var floor = parseInt(totals.dataset.floor, 10), budget = parseInt(totals.dataset.budget, 10);
-    var limit = cool - parseInt(totals.dataset.reserve, 10);
+    var floor = coeffs.floor, budget = coeffs.budget;
+    var limit = cool - coeffs.reserve;
     var p = document.getElementById('t-power'), h = document.getElementById('t-heat'), c = document.getElementById('t-cool');
     p.textContent = power; h.textContent = heat; c.textContent = cool;
     document.getElementById('t-limit').textContent = limit;
-    if (check) {
-      p.className = power >= floor && power <= budget ? 'good' : 'bad';
-      h.className = heat <= limit ? 'good' : 'bad';
-      var r = document.getElementById('t-reqs');
-      r.textContent = reqOk ? 'требования сцены: да' : 'требования сцены: нет';
-      r.className = reqOk ? 'good' : 'bad';
-    }
+    var powerOk = power >= floor && power <= budget, heatOk = heat <= limit;
+    p.className = powerOk ? 'good' : 'bad';
+    h.className = heatOk ? 'good' : 'bad';
+    document.getElementById('t-power-state').textContent = power < floor ? 'ниже минимума' : power > budget ? 'выше лимита' : 'в пределах';
+    var r = document.getElementById('t-reqs');
+    r.textContent = 'требования сцены: ' + met + ' из ' + checks.length;
+    r.className = met === checks.length ? 'good' : 'bad';
+    var ready = document.getElementById('t-ready');
+    var reasons = [];
+    if (!powerOk) reasons.push(power < floor ? 'добавьте питание до минимума' : 'превышен лимит питания');
+    if (!heatOk) reasons.push('не хватает охлаждения');
+    if (met !== checks.length) reasons.push('не выполнены требования сцены');
+    ready.textContent = reasons.length ? 'Не готово: ' + reasons.join('; ') + '.' : 'Все условия выполнены. Можно подать питание.';
+    ready.className = reasons.length ? 'bad' : 'good';
   }
+  form.addEventListener('change', sync);
   rows.forEach(function (row) { row.addEventListener('change', sync); });
   sync();
 })();

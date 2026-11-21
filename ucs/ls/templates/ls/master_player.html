@@ -1,11 +1,24 @@
 {% extends "ls/master_base.html" %}
 {% block title %}Мастер · {{ player.callsign }}{% endblock %}
+{% block style %}
+  .mm-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .mm-note { font-size: 13px; margin: 0; }
+  .mm-item { border-top: 1px solid var(--line); padding: 10px 0; }
+  .mm-item:first-of-type { border-top: 0; padding-top: 0; }
+  .mm-item h3 { font-size: 15px; margin: 0 0 4px; }
+  .mm-meta { font-size: 13px; margin: 0 0 6px; }
+  .mm-text { margin: 0; overflow-wrap: anywhere; }
+{% endblock %}
 {% block content %}
-<p><a href="{% url 'ls:master_game' game.pk %}">&larr; {{ game.title }}</a></p>
+<p><a href="{% url 'ls:master_game' game.pk %}">&larr; {{ game.title }}</a> · <a href="{% url 'ls:master_materials' game.pk %}">Вводные и данные игроков</a></p>
 <h2>{{ player.callsign }} <span class="dim">· {{ character_name }} ({{ player.get_gender_display }}) · {{ player.flight.name }}</span></h2>
+<div class="mm-head">
+  <a class="btn" href="{% url 'ls:master_role' game.pk player.pk %}">Полная вводная роли (авторский материал)</a>
+  <a class="btn" href="#received">Что игрок уже получил</a>
+</div>
 <div class="panel">
   Навигация {{ player.sync_nav }}% · Движение {{ player.sync_move }}% · Части {{ player.sync_parts }}% · Питание {{ player.sync_energy }}% · Восприятие {{ player.sync_sense }}% · Огонь {{ player.sync_fire }}%
-  · Карты {{ player.cards }} · Рация {{ player.radio_level }}{% if player.evade_granted %} · уклонение выдано{% endif %}{% if player.fire_granted %} · допуск к учебному огню{% endif %}
+  · Ошибочные допуски {{ player.cards }}{% if radio_loan %} · рация: {% if radio_loan.status == 'issued' %}выдана{% else %}ждёт выдачи{% endif %}{% endif %}{% if player.evade_granted %} · уклонение выдано{% endif %}{% if player.fire_granted %} · допуск к учебному огню{% endif %}
 </div>
 {% if master_events is not None %}
 <h2>Ручные действия мастера и события финала</h2>
@@ -15,48 +28,86 @@
   {% empty %}<tr><td colspan="2" class="dim">Пусто.</td></tr>{% endfor %}
 </table></div>
 {% endif %}
+<h2 id="received">Что игрок уже получил</h2>
+<div class="panel">
+  <p class="mm-note">Только выданное на пост, тексты — ровно в том виде, в каком их получил игрок. Своих фрагментов:
+    {{ received.own_count }} из {{ received.own_total }}; не просмотрено в журнале: {{ received.unseen_count }}.
+    Будущее по роли — в <a href="{% url 'ls:master_role' game.pk player.pk %}">полной вводной</a>.
+    Свои фрагменты приходят, когда игрок открывает пост или журнал; эта страница ничего не выдаёт и не отмечает.</p>
+</div>
 <h2>Фрагменты</h2>
-<div class="panel table-wrap"><table>
-  <tr><th>Время</th><th>Фрагмент</th><th>Причина</th><th>Источник</th><th>Просмотрен</th></tr>
-  {% for f in fragments %}
-  <tr><td class="mono">{{ f.created_at|date:"H:i:s" }}</td><td class="mono">{{ f.fragment_id }}</td><td class="mono">{{ f.trigger }}</td>
-    <td>{% if f.own %}свой{% elif f.source %}{{ f.source }} <span class="dim">({{ f.owner_id }})</span>{% else %}служебный{% endif %}</td>
-    <td class="mono">{{ f.seen_at|date:"H:i:s"|default:"—" }}</td></tr>
-  {% empty %}<tr><td colspan="5" class="dim">Нет.</td></tr>{% endfor %}
-</table></div>
+<div class="panel" id="fragments">
+  {% for f in received.fragments %}{% with d=f.d %}
+  <div class="mm-item" id="f{{ d.pk }}">
+    <h3>{% if f.kind == 'own' %}Свой · {% elif f.kind == 'foreign' %}Чужой · {% endif %}{{ f.title }}</h3>
+    <p class="dim mm-meta"><span class="mono">{{ d.created_at|date:"H:i:s" }}</span> · {{ f.how }}{% if f.kind == 'foreign' %} · игроку виден как «Буфер {{ d.source }}»{% endif %}
+      · {% if d.seen_at %}просмотрен {{ d.seen_at|date:"H:i:s" }}{% else %}<span class="tag closed">не просмотрен</span>{% endif %}
+      · <span class="mono">{{ d.fragment_id }}</span></p>
+    <p class="mm-text">{{ d.text|linebreaksbr }}</p>
+  </div>
+  {% endwith %}{% empty %}<p class="dim mm-note">Фрагментов на посту ещё нет.</p>{% endfor %}
+</div>
+<h2>Реестр звена: полученные части досье</h2>
+<div class="panel" id="dossier">
+  {% for c in received.dossier %}
+  <div class="mm-item">
+    <h3>{{ c.label|default:"Дело" }} · {{ c.part }} <span class="dim">— на самом деле {{ c.callsign }}</span></h3>
+    <p class="dim mm-meta"><span class="mono">{{ c.p.created_at|date:"H:i:s" }}</span> · за ошибочный допуск; игроку позывной не назван</p>
+    <p class="mm-text">{{ c.p.payload|linebreaksbr }}</p>
+  </div>
+  {% empty %}<p class="dim mm-note">Досье не открывал.</p>{% endfor %}
+  {% for o in received.other %}
+  <div class="mm-item">
+    <h3>{{ o.p.get_kind_display }}{% if o.title %} · {{ o.title }}{% endif %} <span class="dim">(прежняя карточка)</span></h3>
+    <p class="dim mm-meta mono">{{ o.p.created_at|date:"H:i:s" }}</p>
+    <p class="mm-text">{{ o.p.payload|linebreaksbr }}</p>
+  </div>
+  {% endfor %}
+</div>
+<h2>Открытые записи архива</h2>
+<div class="panel" id="archive-texts">
+  {% for a in received.archive %}
+  <div class="mm-item">
+    <h3><span class="mono">{{ a.o.code }}</span> · {{ a.title }}</h3>
+    <p class="dim mm-meta"><span class="mono">{{ a.o.created_at|date:"H:i:s" }}</span> · {% if a.o.via == 'card' %}ошибочный допуск{% else %}{{ a.o.get_via_display }}{% endif %} · род по текущим настройкам сеанса</p>
+    <p class="mm-text">{{ a.text|linebreaksbr }}</p>
+  </div>
+  {% empty %}<p class="dim mm-note">Записей архива нет.</p>{% endfor %}
+</div>
 <h2>Попытки</h2>
 <div class="panel table-wrap"><table>
   <tr><th>Время</th><th>Параметр</th><th>Этап</th><th>Sync до</th><th>Итог</th><th>Задача</th></tr>
   {% for row in attempts %}{% with a=row.a %}
   <tr><td class="mono">{{ a.created_at|date:"H:i:s" }}</td><td>{{ a.get_param_display }}</td><td>{{ a.stage }}</td><td>{{ a.level }}</td>
-    <td>{% if a.deviation %}отказ{% if a.card %}, карта{% else %}, без карты{% endif %}{% elif a.success %}выполнено{% else %}провал{% endif %}</td>
+    <td>{% if a.deviation %}отказ{% if a.card %}, допуск не сброшен{% else %}, допуск сброшен{% endif %}{% elif a.success %}выполнено{% else %}провал{% endif %}</td>
     <td>{{ row.text }}</td></tr>
   {% endwith %}{% empty %}<tr><td colspan="6" class="dim">Попыток нет.</td></tr>{% endfor %}
 </table></div>
-<h2>Покупки</h2>
+<h2>Внештатные операции</h2>
 <div class="panel table-wrap"><table>
-  <tr><th>Время</th><th>Вид</th><th>Выдано</th></tr>
+  <tr><th>Время</th><th>Операция</th><th>Выдано</th></tr>
   {% for p in purchases %}
   <tr><td class="mono">{{ p.created_at|date:"H:i:s" }}</td><td>{{ p.get_kind_display }}{% if p.key %} <span class="dim mono">{{ p.key }}</span>{% endif %}</td><td>{{ p.payload }}</td></tr>
-  {% empty %}<tr><td colspan="3" class="dim">Покупок нет.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="3" class="dim">Ошибочные допуски не использовались.</td></tr>{% endfor %}
 </table></div>
-<h2>Выданные жетоны</h2>
+<h2>Вызовы в темноту</h2>
 <div class="panel table-wrap"><table>
-  <tr><th>Выдан</th><th>Код</th><th>Символ</th><th>Состояние</th><th>Ввёл</th></tr>
-  {% for row in tokens_issued %}
-  <tr><td class="mono">{{ row.token.issued_at|date:"H:i:s" }}</td><td class="mono">{{ row.token.code }}</td>
-    <td>{{ row.token.get_symbol_display }}</td><td>{{ row.state }}</td>
-    <td>{% if row.token.used_by %}{{ row.token.used_by.callsign }}, {{ row.token.used_at|date:"H:i:s" }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
-  {% empty %}<tr><td colspan="5" class="dim">Жетонов не выдавали.</td></tr>{% endfor %}
+  <tr><th>Время</th><th>Группа</th><th>Участники</th><th>Возврат</th></tr>
+  {% for d in dark_entries %}
+  <tr><td class="mono">{{ d.created_at|date:"H:i:s" }}</td>
+    <td>{% if d.group_no %}№ {{ d.group_no }}{% else %}ручная{% endif %}</td>
+    <td>{% for p in d.players.all %}{{ p.callsign }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+    <td class="mono">{{ d.returned_at|date:"H:i:s"|default:"—" }}</td></tr>
+  {% empty %}<tr><td colspan="4" class="dim">В темноту не вызывали.</td></tr>{% endfor %}
 </table></div>
-<h2>Введённые жетоны</h2>
+<h2>Физическая рация</h2>
 <div class="panel table-wrap"><table>
-  <tr><th>Введён</th><th>Код</th><th>Символ</th><th>Итог</th><th>Чей</th></tr>
-  {% for t in tokens_used %}
-  <tr><td class="mono">{{ t.used_at|date:"H:i:s" }}</td><td class="mono">{{ t.code }}</td>
-    <td>{{ t.get_symbol_display }}</td><td>{% if t.burned %}сгорел{% else %}совпал{% endif %}</td>
-    <td>{{ t.issued_to.callsign|default:"—" }}</td></tr>
-  {% empty %}<tr><td colspan="5" class="dim">Нет.</td></tr>{% endfor %}
+  <tr><th>Запрос</th><th>Как</th><th>Статус</th><th>Выдана</th><th>Закрыта</th></tr>
+  {% for l in radio_loans %}
+  <tr><td class="mono">{{ l.requested_at|date:"H:i:s" }}</td><td>{% if l.paid %}за допуск{% else %}бесплатно{% endif %}</td>
+    <td>{{ l.get_status_display }}{% if l.returned_entry %} <span class="dim">(возврат группы {% if l.returned_entry.group_no %}№ {{ l.returned_entry.group_no }}{% else %}ручной{% endif %})</span>{% endif %}</td>
+    <td class="mono">{{ l.issued_at|date:"H:i:s"|default:"—" }}</td><td class="mono">{{ l.closed_at|date:"H:i:s"|default:"—" }}</td></tr>
+  {% empty %}<tr><td colspan="5" class="dim">Рацию не запрашивали.</td></tr>{% endfor %}
 </table></div>
 <h2>Архив</h2>
 <div class="panel table-wrap"><table>

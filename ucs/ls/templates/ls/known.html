@@ -3,6 +3,10 @@
 {% block title %}Журнал · {{ player.callsign }}{% endblock %}
 {% block content %}
 <h2>Журнал необработанных фрагментов</h2>
+<div class="sys-alert mono" id="sys-alert" role="status">
+  <span class="sys-label">Системное уведомление</span>
+  <p>Обнаружены ошибочные записи журнала. Пожалуйста, сообщите о них в координационный центр.</p>
+</div>
 <p class="dim mono note">Посторонние данные. Источник не подтверждён. Обработка не выполнялась. Читать не обязательно; записи не пропадают.</p>
 {% if new_count %}<p class="new-top" id="new"><span class="tag new-tag">новое</span> Непрочитанных записей: {{ new_count }}. Они отмечены ниже.</p>{% endif %}
 {% for s in sections %}{% with n=s|item_count fresh=s|new_count %}{% if n %}
@@ -33,6 +37,11 @@
 {% endblock %}
 {% block style %}
   .note { font-size: 13px; }
+  .sys-alert { margin: 0 0 10px; padding: 10px 14px; border: 1px solid #b39a58; border-left-width: 4px; border-radius: 3px;
+    background: #1a1710; color: #e5cf8f; }
+  .sys-alert .sys-label { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #b39a58; }
+  .sys-alert p { margin: 4px 0 0; font-size: 15px; line-height: 1.45; }
+  main:not(:has(details.sec)) .sys-alert { display: none; }
   .new-top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0 0 12px; }
   .new-tag { color: #e5cf8f; border-color: #b39a58; }
   .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; margin-bottom: 10px; }
@@ -61,7 +70,10 @@
 (function () {
   // Ссылка «#new» ведёт к первой непрочитанной записи; её раздел раскрывается.
   var first = document.querySelector('.entry.is-new');
-  if (!document.querySelector('details.sec')) document.getElementById('empty-all').hidden = false;
+  if (!document.querySelector('details.sec')) {
+    document.getElementById('empty-all').hidden = false;
+    document.getElementById('sys-alert').hidden = true;  // пустой журнал: сообщать не о чем
+  }
   if (!first) return;
   var top = document.getElementById('new');
   if (top) top.removeAttribute('id');

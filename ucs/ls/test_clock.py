@@ -11,7 +11,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import engine, services
-from .models import FinaleClaim, FinaleEvent, FragmentDelivery, Game, Player, RadioMessage, TaskAttempt, Token
+from .loader import get_content
+from .models import FinaleClaim, FinaleEvent, FragmentDelivery, Game, Player, RadioMessage, TaskAttempt
 
 
 def new_game(code: str = 'CLOCK', started_minutes_ago: float | None = 10) -> Game:
@@ -97,19 +98,21 @@ class ClockServiceTests(TestCase):
         self.assertTrue(any('сдвиг часов -60' in t for t in texts))
         self.assertTrue(any('возобновление после 120 с' in t for t in texts))
 
-    def test_token_ttl_is_real_time(self):
-        """Жетоны живут реальное время: пауза их не продлевает (так в каноне)."""
+    def test_dark_call_is_real_time(self):
+        """Вызов в темноту отмечен реальным временем: пауза его не сдвигает, окно вызова идёт по реальным часам."""
         services.start_game(self.game, now=self.t0)
         player = self.game.players.first()
-        token = Token.objects.create(game=self.game, code='4242', symbol=player.symbol, issued_to=player,
-                                     issued_at=self.t0)
+        window = get_content(self.game.content_name).schedule.dark_window
+        entry = services.issue_dark_entry(self.game, [player], now=self.t0)
         services.pause_game(self.game, now=self.t0 + timedelta(minutes=1))
-        token.refresh_from_db()
-        self.assertEqual(token.issued_at, self.t0)
+        entry.refresh_from_db()
+        self.assertEqual(entry.created_at, self.t0)
+        self.assertEqual(services.active_dark_entry(player, self.t0 + timedelta(minutes=window - 0.5)), entry)
         services.resume_game(self.game, now=self.t0 + timedelta(minutes=30))
-        token.refresh_from_db()
-        self.assertEqual(token.issued_at, self.t0)
-        self.assertFalse(token.is_valid(self.t0 + timedelta(minutes=21)))
+        entry.refresh_from_db()
+        self.assertEqual(entry.created_at, self.t0)
+        self.assertIsNone(services.active_dark_entry(player, self.t0 + timedelta(minutes=window)))
+        self.assertIsNone(services.active_dark_entry(player, self.t0 + timedelta(minutes=30)))
 
 
 class TaskTimeAcrossPauseTests(TestCase):
@@ -149,7 +152,7 @@ class TaskTimeAcrossPauseTests(TestCase):
         other.refresh_from_db()
         self.assertEqual(other.tasks['fire']['issued_at'], issued)
 
-        self.client.post(reverse('ls:login'), {'code': self.game.code, 'callsign': self.player.callsign})
+        self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
         self.client.post(reverse('ls:model', args=['fire']), {'answer': engine.fire_expected(task)})
         attempt = TaskAttempt.objects.filter(player=self.player, param='fire').latest('id')
         self.assertTrue(attempt.success)
@@ -167,19 +170,35 @@ class TaskTimeAcrossPauseTests(TestCase):
 
 
 class PausedRadioTests(TestCase):
-    def test_radio_post_frozen_while_paused(self):
-        game = new_game()
-        player = game.players.get(callsign='Семь-Три')
-        player.radio_level = 1
-        player.save()
-        self.client.post(reverse('ls:login'), {'code': game.code, 'callsign': player.callsign})
-        services.pause_game(game)
+    def setUp(self):
+        self.game = new_game()
+        self.player = self.game.players.get(callsign='Семь-Три')
+        self.player.cards = 1
+        self.player.save()
+        self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
+
+    def test_radio_request_and_cancel_frozen_while_paused(self):
+        self.assertTrue(services.buy(self.player, 'radio').ok)
+        services.pause_game(self.game)
+        self.client.post(reverse('ls:radio'), {'op': 'cancel'})
         self.client.post(reverse('ls:radio'), {'text': 'приём'})
+        self.player.refresh_from_db()
+        self.assertEqual((self.player.cards, self.player.radio_loans.get().status), (0, 'pending'))
         self.assertFalse(RadioMessage.objects.exists())
         self.assertEqual(self.client.get(reverse('ls:radio')).status_code, 200)
-        services.resume_game(game)
+        services.resume_game(self.game)
+        self.client.post(reverse('ls:radio'), {'op': 'cancel'})
         self.client.post(reverse('ls:radio'), {'text': 'приём'})
-        self.assertEqual(RadioMessage.objects.count(), 1)
+        self.player.refresh_from_db()
+        self.assertEqual((self.player.cards, self.player.radio_loans.get().status), (1, 'cancelled'))
+        self.assertFalse(RadioMessage.objects.exists())
+
+    def test_master_radio_buttons_work_while_paused(self):
+        self.assertTrue(services.buy(self.player, 'radio').ok)
+        services.pause_game(self.game)
+        self.assertTrue(services.issue_radio(self.game, self.player).ok)
+        self.assertTrue(services.return_radio(self.game, self.player).ok)
+        self.assertEqual(self.player.radio_loans.get().status, 'returned')
 
 
 class PausedPlayerTests(TestCase):
@@ -189,21 +208,19 @@ class PausedPlayerTests(TestCase):
         self.player.sync_nav = 50
         self.player.cards = 2
         self.player.save()
-        self.client.post(reverse('ls:login'), {'code': self.game.code, 'callsign': self.player.callsign})
+        self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
         services.pause_game(self.game)
 
     def test_no_sync_or_income_while_paused(self):
         self.assertIsNone(services.record_attempt(self.player, 'nav', True))
         self.assertIsNone(services.apply_deviation(self.player, 'nav'))
         self.assertEqual(services.buy(self.player, 'radio'), services.PAUSED)
-        other = self.game.players.exclude(pk=self.player.pk).first()
-        Token.objects.create(game=self.game, code='5151', symbol=self.player.symbol, issued_to=other,
-                             issued_at=timezone.now())
-        self.assertEqual(services.redeem_codes(self.player, '5151'), [services.PAUSED])
+        self.assertEqual(services.redeem_codes(self.player, '6060'), [services.PAUSED])
         self.player.refresh_from_db()
         self.assertEqual((self.player.sync_nav, self.player.cards, self.player.radio_level), (50, 2, 0))
+        self.assertFalse(self.player.radio_loans.exists())
         self.assertFalse(TaskAttempt.objects.filter(player=self.player).exists())
-        self.assertIsNone(Token.objects.get(code='5151').used_by_id)
+        self.assertFalse(self.player.archive_opens.exists())
 
     def test_model_views_issue_nothing(self):
         url = reverse('ls:model', args=['nav'])
@@ -232,7 +249,7 @@ class PausedFragmentTests(TestCase):
         before = FragmentDelivery.objects.filter(player=player).count()
         services.pause_game(game)
         services.shift_clock(game, 120 * 60)  # на паузе часы показывают 120-ю минуту: всё личное открыто
-        services.issue_tokens(game, [player], now=timezone.now() - timedelta(minutes=30))
+        services.issue_dark_entry(game, [player], now=timezone.now() - timedelta(minutes=30))
         player = Player.objects.select_related('game').get(pk=player.pk)
         self.assertEqual(services.sync_fragments(player), 0)
         self.assertEqual(FragmentDelivery.objects.filter(player=player).count(), before)

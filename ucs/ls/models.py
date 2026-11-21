@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import math
-from datetime import timedelta
-
 from django.db import models
 from django.utils import timezone
 
@@ -26,9 +23,16 @@ PURCHASE_KINDS = [
     ('flight', 'О звене'),
     ('program', 'О программе (прежние игры)'),
     ('archive', 'Архив'),
-    ('radio', 'Рация'),
+    ('radio', 'Запрос физической рации'),
     ('extract', 'Перехват чужого буфера'),
 ]
+RADIO_STATUSES = [
+    ('pending', 'запрошена'),
+    ('issued', 'выдана'),
+    ('returned', 'возвращена'),
+    ('cancelled', 'запрос отменён'),
+]
+RADIO_ACTIVE = ('pending', 'issued')
 GENDER_CHOICES = [
     ('m', 'м'),
     ('f', 'ж'),
@@ -37,7 +41,6 @@ ARCHIVE_VIA = [
     ('code', 'код'),
     ('card', 'карта'),
 ]
-TOKEN_TTL = timedelta(minutes=20)  # жетон, который никто не ввёл за этот срок, сгорает
 
 
 class Game(models.Model):
@@ -108,8 +111,12 @@ class Player(models.Model):
     # чтобы повторный вход или другой браузер не давали новую задачу вместо неудобной.
     tasks = models.JSONField('текущие задачи', default=dict, blank=True)
 
-    cards = models.PositiveIntegerField('карты', default=0)
-    radio_level = models.PositiveSmallIntegerField('рация', default=0)
+    # Ошибочные допуски: при осознанном отказе система по сбою оставляет допуск. Имя поля прежнее,
+    # чтобы не трогать данные прошлых игр.
+    cards = models.PositiveIntegerField('ошибочные допуски', default=0)
+    # Исторический уровень веб-эфира прежних игр. Не читается и не пишется: рация теперь физическая
+    # (`RadioLoan`).
+    radio_level = models.PositiveSmallIntegerField('рация прежних игр (не используется)', default=0)
     wrong_codes = models.PositiveSmallIntegerField('неверных кодов подряд', default=0)
     codes_blocked_until = models.DateTimeField('ввод кодов закрыт до', null=True, blank=True)
     # Финал: мастер явно выдал уклонение (иначе нужно move >= 50 и energy >= 50).
@@ -144,13 +151,16 @@ class Player(models.Model):
 
 
 class DarkEntry(models.Model):
-    """Группа, которую мастер отправил в темноту: каждому в ней выданы жетоны."""
+    """Вызов группы в темноту: время и участники. Через `schedule.dark_window` минут или при
+    фактическом возврате (`returned_at`, раньше) каждому из группы приходит возвратный чужой фрагмент."""
 
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='dark_entries')
     created_at = models.DateTimeField(default=timezone.now)
     players = models.ManyToManyField(Player, related_name='dark_entries')
     # Номер группы из расписания (`dark_groups` в контенте); пусто — группа собрана вручную.
     group_no = models.PositiveSmallIntegerField('группа по расписанию', null=True, blank=True)
+    # Мастер отметил, что группа фактически вернулась и сдала физические рации.
+    returned_at = models.DateTimeField('фактический возврат', null=True, blank=True)
 
     class Meta:
         ordering = ['-created_at', '-id']
@@ -160,10 +170,10 @@ class DarkEntry(models.Model):
 
 
 class Token(models.Model):
-    """Жетон: четырёхзначный код и символ, выданный игроку в темноте.
+    """Исторический формат: строки одноразового обмена из прежних игр.
 
-    Состояния: ждёт (не введён, срок не вышел), совпал (ввёл игрок с тем же символом),
-    сгорел (ввёл игрок с другим символом), просрочен (срок вышел, никто не ввёл).
+    Механика удалена: строки не создаются, не показываются и не принимаются при вводе
+    кодов. Модель и таблица оставлены, чтобы не стирать данные прежних игр.
     """
 
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='tokens')
@@ -184,28 +194,6 @@ class Token(models.Model):
 
     def __str__(self) -> str:
         return f'{self.code} ({self.symbol})'
-
-    @property
-    def expires_at(self):
-        return self.issued_at + TOKEN_TTL
-
-    @property
-    def minutes_left(self) -> int:
-        """Сколько минут жетон ещё действует, с округлением вверх: игроку показывается остаток, а не время по часам."""
-        seconds = (self.expires_at - timezone.now()).total_seconds()
-        return max(0, math.ceil(seconds / 60))
-
-    def is_expired(self, now=None) -> bool:
-        return (now or timezone.now()) >= self.expires_at
-
-    def is_valid(self, now=None) -> bool:
-        """Можно ли ещё ввести жетон: никто не вводил и срок не вышел."""
-        return self.used_by_id is None and not self.burned and not self.is_expired(now)
-
-    def state(self, now=None) -> str:
-        if self.used_by_id is not None:
-            return 'burned' if self.burned else 'matched'
-        return 'expired' if self.is_expired(now) else 'waiting'
 
 
 class ArchiveOpen(models.Model):
@@ -234,7 +222,39 @@ class Purchase(models.Model):
         ordering = ['created_at', 'id']
 
 
+class RadioLoan(models.Model):
+    """Физическая рация одного уровня: запрос игрока и выдача предмета мастером.
+
+    `pending` — запрос зарегистрирован, игрок ждёт мастера; `issued` — мастер передал рацию;
+    `returned` — рацию собрали (при фактическом возврате группы из темноты, `returned_entry`, или
+    досрочно); `cancelled` — запрос отменён до выдачи. `paid` — запрос оплачен ошибочным допуском
+    (бесплатный запрос мастера при отмене ничего не возвращает). Активная запись у игрока одна.
+    """
+
+    player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name='radio_loans')
+    status = models.CharField('статус', max_length=16, choices=RADIO_STATUSES, default='pending')
+    paid = models.BooleanField('за ошибочный допуск', default=True)
+    requested_at = models.DateTimeField('запрос', default=timezone.now)
+    issued_at = models.DateTimeField('выдана', null=True, blank=True)
+    closed_at = models.DateTimeField('закрыта', null=True, blank=True)
+    returned_entry = models.ForeignKey(DarkEntry, null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='radio_returns', verbose_name='возврат группы')
+
+    class Meta:
+        ordering = ['requested_at', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['player'], condition=models.Q(status__in=RADIO_ACTIVE),
+                                    name='ls_one_active_radio_per_player'),
+        ]
+        indexes = [
+            models.Index(fields=['status', 'requested_at'], name='ls_radio_status_idx'),
+        ]
+
+
 class RadioMessage(models.Model):
+    """Исторический веб-эфир прежних игр. Механика удалена: сообщения не пишутся и не читаются,
+    таблица оставлена ради данных."""
+
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='radio_messages')
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name='radio_messages')
     text = models.TextField()
@@ -333,7 +353,7 @@ class TaskAttempt(models.Model):
     level = models.PositiveSmallIntegerField('sync на момент попытки', default=0)
     success = models.BooleanField(default=False)
     deviation = models.BooleanField('отказ', default=False)
-    card = models.BooleanField('карта за отказ', default=False)
+    card = models.BooleanField('ошибочный допуск за отказ', default=False)
     stage = models.PositiveSmallIntegerField('этап', default=1)
     summary = models.JSONField('сводка задачи', default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)

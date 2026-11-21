@@ -1,32 +1,53 @@
 {% extends "ls/base.html" %}
-{% block title %}Эфир · {{ player.callsign }}{% endblock %}
-{% block content %}
-<h2>Эфир</h2>
-{% if player.radio_level >= 2 %}<p class="tag" style="display:inline-block">рация работает и на посту</p>{% endif %}
-<form method="post" class="panel">
-  {% csrf_token %}
-  <label class="field">Сообщение
-    <textarea name="text" rows="2" maxlength="500" id="text"></textarea>
-  </label>
-  <p class="row" style="margin:0"><button class="primary">Отправить</button>
-    <span class="dim" style="font-size:14px">Сообщение видят все борта с эфиром. Лента обновляется сама, пока поле пустое.</span></p>
-</form>
-<div class="protocol">
-  {% for m in items %}
-  <div class="panel" style="padding:10px 14px"><span class="dim">{{ m.created_at|date:"H:i:s" }}</span>
-    <strong>{{ m.player.callsign }}</strong>: {{ m.text }}</div>
-  {% empty %}
-  <p class="dim">В эфире тихо.</p>
-  {% endfor %}
-</div>
+{% block title %}Рация · {{ player.callsign }}{% endblock %}
+{% block style %}
+  .radio-state { font: 600 20px ui-monospace, Menlo, Consolas, monospace; margin: 0 0 8px; }
+  .radio-now.pending { border-color: #b39a58; }
+  .radio-now.pending .radio-state { color: #e5cf8f; }
+  .radio-now.issued { border-color: var(--ok); }
+  .radio-now.issued .radio-state { color: var(--ok); }
+  .radio-now p { margin: 0 0 8px; }
+  .radio-rules { margin: 0; padding-left: 22px; }
+  .radio-rules li { margin: 6px 0; }
 {% endblock %}
-{% block script %}
-<script>
-// Эфир обновляется сам, пока игрок ничего не печатает и поле не в фокусе: клавиатура не пропадает.
-setInterval(function () {
-  var t = document.getElementById('text');
-  if (document.hidden || t.value || document.activeElement === t) return;
-  location.reload();
-}, 15000);
-</script>
+{% block content %}
+<h2>Физическая рация</h2>
+{% if radio_status == 'pending' %}
+<div class="panel radio-now pending" role="status">
+  <p class="radio-state">Запрос зарегистрирован</p>
+  <p>Поднимите руку. Дождитесь, пока мастер выдаст рацию.</p>
+  <p class="dim" style="margin-bottom:0">Пока рация не у вас в руках, её нет. Страница сама покажет выдачу.</p>
+</div>
+<details class="panel keep">
+  <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer">Отменить запрос…</summary>
+  <form method="post" style="margin-top:8px">
+    {% csrf_token %}
+    <input type="hidden" name="op" value="cancel">
+    <p class="dim" style="margin:0 0 8px">{% if radio_loan.paid %}Ошибочный допуск вернётся.{% else %}Запрос создал мастер: отмена допуск не возвращает.{% endif %}</p>
+    <button class="danger">Отменить запрос рации</button>
+  </form>
+</details>
+{% elif radio_status == 'issued' %}
+<div class="panel radio-now issued" role="status">
+  <p class="radio-state">Рация у вас</p>
+  <p>Выдана мастером{% if radio_loan.issued_at %} в {{ radio_loan.issued_at|date:"H:i" }}{% endif %}. Повторно запрашивать не нужно.</p>
+  <p style="margin-bottom:0"><strong>Возврат:</strong> мастер соберёт рацию при вашем следующем фактическом возвращении из темноты, в том числе из текущего ухода, если её выдали во время него. Если ухода больше не будет — сдайте её мастеру в конце игры.</p>
+</div>
+{% else %}
+<div class="panel radio-now" role="status">
+  <p class="radio-state">Рации нет</p>
+  <p style="margin-bottom:0">Запрос — в «Сбоях доступа» за один ошибочный допуск. Рацию выдаёт мастер руками.</p>
+</div>
+<p><a class="btn" href="{% url 'ls:cards' %}">Сбои доступа</a></p>
+{% endif %}
+
+<div class="panel">
+  <strong>Как говорить</strong>
+  <ul class="radio-rules">
+    <li>Это настоящая рация: один общий голосовой канал. Говорить можно на посту и в темноте.</li>
+    <li>Сначала позывной, потом сообщение. Коротко; отпустите кнопку, чтобы слышать других.</li>
+    <li>Не перекрикивайте голос программы: когда он звучит, ждите.</li>
+    <li>Разговор в темноте и в финале — для всех, рация для него не нужна.</li>
+  </ul>
+</div>
 {% endblock %}

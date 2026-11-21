@@ -113,7 +113,7 @@ STAGE_READY_FROM = 75    # «Готовность»
 STAGE_TITLES = {1: 'Привыкание', 2: 'Сбои', 3: 'Готовность'}
 STAGE_CAPS = {1: 50, 2: 75, 3: 100}
 FAIL_PAUSE_SECONDS = 30                 # пауза перекалибровки после провала
-DEVIATION_CARD_COOLDOWN = 20 * 60       # карта за отказ по параметру — не чаще, секунды
+DEVIATION_CARD_COOLDOWN = 20 * 60       # ошибочный допуск за отказ по параметру — не чаще, секунды
 HALL_WINDOW_MINUTES = 15                # окно общего для зала сбоя тела
 
 
@@ -140,7 +140,8 @@ def pause_left(failed_at: float | None, now: float) -> int:
 
 
 def deviation_card_allowed(last_card_at: float | None, now: float) -> bool:
-    """Карту за отказ можно выдать, если по этому параметру карты за отказ не было 20 минут."""
+    """Сбой контроля доступа оставляет ошибочный допуск за отказ, если по этому параметру такого
+    допуска не было 20 минут."""
     return last_card_at is None or now - last_card_at >= DEVIATION_CARD_COOLDOWN
 
 
@@ -152,6 +153,29 @@ def hall_seed(game_key: int | str, minutes: float | None, salt: str) -> int:
     """
     window = math.floor(minutes / HALL_WINDOW_MINUTES) if minutes is not None else -1
     return zlib.crc32(f'{game_key}:{window}:{salt}'.encode())
+
+
+# --- Повышенная ступень тренировок ------------------------------------------
+#
+# Пятая ступень каждой модели — «повышенная»: та же форма полной (50%) или сокращённой (75%)
+# задачи плюс одно новое, прямо названное на экране правило. Проценты она не меняет и потолки
+# не трогает: генераторы включают её только по флагу `extra`, а когда его ставить, подсказывает
+# `extra_step` — игрок упёрся в предел этапа (50% на «Привыкании», 75% на «Привыкании» и «Сбоях»),
+# успех всё равно не поднимет синхронизацию, и тренировка идёт на ступень сложнее. Без флага
+# генераторы выдают прежние задачи байт в байт. На ступенях с инструкцией (0–25%) и на
+# «Готовности» флаг не действует: там своя новизна (инструкция, точка встречи, движущаяся масса).
+
+EXTRA_TITLE = 'Повышенная ступень'
+
+
+def extra_step(level: int, stage_no: int) -> bool:
+    """Нужна ли повышенная ступень: игрок без инструкции, не на автоматике и на пределе этапа."""
+    return tier(level) >= 2 and level < SYNC_MAX and stage_no <= 2 and level >= stage_cap(stage_no)
+
+
+def _extra_on(level: int, stage_no: int, extra: bool) -> bool:
+    """Флаг `extra` действует только на полной и сокращённой форме и только до «Готовности»."""
+    return bool(extra) and tier(level) >= 2 and stage_no <= 2
 
 
 # --- Модель 1. Навигация, «Маяки» -------------------------------------------
@@ -253,11 +277,21 @@ def _intercept(rng: random.Random, taken: list[tuple[int, int]]) -> tuple[tuple[
             return cell, {'x': tx, 'y': ty, 'dx': dx, 'dy': dy, 'n': n}
 
 
-def gen_nav(seed: int, level: int, stage_no: int = 1) -> dict:
-    """Задача «Маяки». Ответ — клетки маяков по порядку, затем выход (см. `nav_expected`)."""
+def _midpoint_pair(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """У клеток `a` и `b` есть середина-клетка, отличная от обеих: одна чётность и не меньше 4 шагов."""
+    return (a[0] - b[0]) % 2 == 0 and (a[1] - b[1]) % 2 == 0 and abs(a[0] - b[0]) + abs(a[1] - b[1]) >= 4
+
+
+def gen_nav(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> dict:
+    """Задача «Маяки». Ответ — клетки маяков по порядку, затем выход (см. `nav_expected`).
+
+    Повышенная ступень (`extra`): на 50% маяк 3 «молчит» и стоит посередине между маяками
+    карточек 1 и 2, выход — смещением от него; на 75% карточек две, выход — посередине между ними.
+    """
     rng = random.Random(seed)
     t = tier(level)
     short = t == 3
+    extra = _extra_on(level, stage_no, extra)
     silent = t <= 1 and stage_no >= 2
     # Звёзды-маяки входят в общее число звёзд поля.
     background = NAV_STARS[t] - ((2 if silent else 3) if t <= 1 else 0)
@@ -284,6 +318,8 @@ def gen_nav(seed: int, level: int, stage_no: int = 1) -> dict:
             wanted = 1 if short else 2
             if short and stage_no >= 3:
                 wanted = 0
+            if extra:
+                wanted = 2
             candidates = [n for n, (x, y) in enumerate(stars) if 0.2 <= x % 1 <= 0.8 and 0.2 <= y % 1 <= 0.8]
             rng.shuffle(candidates)
             for n in candidates:
@@ -292,6 +328,8 @@ def gen_nav(seed: int, level: int, stage_no: int = 1) -> dict:
                 cell = (int(stars[n][0]), int(stars[n][1]))
                 pattern = _neighbours(stars, n)
                 if cell in beacons or max(math.hypot(dx, dy) for dx, dy in pattern) > 2.5:
+                    continue
+                if extra and beacons and not _midpoint_pair(beacons[0], cell):
                     continue
                 if not _pattern_unique(stars, n, pattern):
                     continue
@@ -304,9 +342,22 @@ def gen_nav(seed: int, level: int, stage_no: int = 1) -> dict:
 
         target = None
         exit_text = ''
+        anchors: list[tuple[int, int]] = []
         if stage_no >= 3:
             exit_cell, target = _intercept(rng, beacons)
             exit_text = f'Выйти в точку встречи с учебной целью через {target["n"]} тактов.'
+        elif extra:
+            (c1, r1), (c2, r2) = beacons
+            middle = ((c1 + c2) // 2, (r1 + r2) // 2)
+            if short:
+                anchors = list(beacons)
+                exit_cell = middle
+                exit_text = 'Точка выхода — посередине между маяками карточек 1 и 2.'
+            else:
+                beacons.append(middle)
+                exit_cell, dx, dy = _offset_exit(rng, middle, beacons)
+                exit_text = (f'Маяк 3 молчит: он посередине между маяками 1 и 2. '
+                             f'Точка выхода: от маяка 3 — {offset_text(dx, dy)}.')
         elif short:
             exit_cell = beacons[0]
             exit_text = 'Клетка найденного маяка и есть точка выхода.'
@@ -321,7 +372,7 @@ def gen_nav(seed: int, level: int, stage_no: int = 1) -> dict:
         break
 
     clicks = [] if short else [cell_label(c, r) for c, r in beacons]
-    return {
+    task = {
         'kind': 'nav',
         'seed': seed,
         'short': short,
@@ -334,6 +385,17 @@ def gen_nav(seed: int, level: int, stage_no: int = 1) -> dict:
         'cards': cards,
         'target': target,
     }
+    if extra:
+        task.update({
+            'extra': True,
+            # Клетки маяков карточек на 75%: для проверки и журнала, в HTML не выводятся.
+            'anchors': [cell_label(c, r) for c, r in anchors],
+            'extra_text': ('Маяков на карточках два, точка выхода — ровно посередине между ними: '
+                           'найдите оба маяка и отсчитайте середину по столбцам и по строкам.' if short else
+                           'Третий маяк молчит: его клетка — ровно посередине между маяками 1 и 2 '
+                           '(по столбцам и по строкам). Нажмите её третьей, затем точку выхода.'),
+        })
+    return task
 
 
 def nav_expected(task: dict) -> list[str]:
@@ -386,6 +448,8 @@ MOVE_GLITCH_TYPES = ('invert', 'delay')
 MOVE_GLITCH_TITLES = {'invert': 'инверсия', 'delay': 'запаздывание'}
 MOVE_NARROW = 10                  # «Готовность»: последние секунды плотного строя
 MOVE_NARROW_HALF = {2: 0.15, 3: 0.17}
+MOVE_BLIND_SECONDS = 3            # повышенная ступень: метки ведущего пропадают на столько секунд
+MOVE_BLIND_FROM = 4               # не раньше этой секунды и не позже чем за 2 с до конца
 MOVE_RECORD = re.compile(r'([LRN])(\d{1,5})')
 MASK32 = 0xFFFFFFFF
 
@@ -408,14 +472,39 @@ class Mulberry32:
         return ((t ^ (t >> 14)) & MASK32) / 4294967296
 
 
-def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: int = 0) -> dict:
+def _blind_slot(rng: random.Random, need: int, pushes: list[list[int]], glitch: dict | None):
+    """Участок «потери ведущего»: начало в шагах и толчки, которые остаются.
+
+    Участок не пересекается со сбоем тяги (с запасом в секунду) и, если можно, с толчками
+    (с запасом в полсекунды); если без толчка места нет, толчок внутри участка убирается:
+    два новых события сразу не выдержать.
+    """
+    steps = MOVE_BLIND_SECONDS * MOVE_FPS
+    half = MOVE_FPS // 2
+    slots = range(MOVE_BLIND_FROM * MOVE_FPS, (need - 2) * MOVE_FPS - steps + 1, half)
+    if glitch:
+        busy = (glitch['start'] - MOVE_FPS, glitch['start'] + glitch['steps'] + MOVE_FPS)
+        slots = [s for s in slots if s + steps <= busy[0] or s >= busy[1]]
+    quiet = [s for s in slots if all(not s - half <= at <= s + steps + half for at, _ in pushes)]
+    start = rng.choice(quiet or list(slots))
+    kept = [push for push in pushes if not start - half <= push[0] <= start + steps + half]
+    return start, kept
+
+
+def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: int = 0,
+             extra: bool = False) -> dict:
     """Задача «Строй»: окно, дрейф, толчки и сбой тяги по ступени и этапу.
 
     Всё случайное, кроме дрейфа, записано в задаче (шаги толчков и сбоя), дрейф
     берётся из mulberry32(seed) по шагам. `hall` — зерно зала: тип сбоя тяги общий
     для всех в пятнадцатиминутном окне.
+
+    Повышенная ступень (`extra`): посреди задачи метки ведущего мигают секунду и пропадают
+    на 3 с (`physics.blind`), окно продолжает двигаться как прежде. Физика и проверка те же:
+    сервер, как и раньше, требует, чтобы шарик весь срок был в окне.
     """
     rng = random.Random(seed)
+    extra = _extra_on(level, stage_no, extra)
     t = tier(level)
     row = MOVE_TABLE[t]
     need = row['need']
@@ -434,7 +523,7 @@ def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: i
             if not glitch or not glitch['start'] - MOVE_FPS <= step <= glitch['start'] + glitch['steps'] + MOVE_FPS:
                 pushes.append([step, rng.choice((-1, 1))])
             at += rng.uniform(lo, hi)
-    return {
+    task = {
         'kind': 'move',
         'seed': seed,
         'short': t == 3,
@@ -457,6 +546,18 @@ def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: i
             'narrow_seconds': MOVE_NARROW,
         },
     }
+    if extra:
+        # Участок выбирается после всех прежних розыгрышей: окно, дрейф и сбой те же, что без флага.
+        start, kept = _blind_slot(rng, need, pushes, glitch)
+        task['physics']['pushes'] = kept
+        task['physics']['blind'] = {'start': start, 'steps': MOVE_BLIND_SECONDS * MOVE_FPS}
+        task.update({
+            'extra': True,
+            'extra_text': (f'Ведущий пропадёт с экрана на {MOVE_BLIND_SECONDS} с: красные метки мигнут '
+                           f'и исчезнут. Окно движется дальше так же плавно — ведите шарик туда, '
+                           f'куда оно шло. Выход из окна и в это время — провал.'),
+        })
+    return task
 
 
 def move_window(p: dict, n: int) -> tuple[float, float]:
@@ -635,6 +736,9 @@ PARTS_FUNCTIONS = (
 PARTS_LAYOUT = {0: (3, 0, 0), 1: (4, 1, 0), 2: (5, 2, 1), 3: (3, 1, 0)}
 PHANTOM_CHANCE = {1: 0.0, 2: 0.5, 3: 0.7}   # по этапу, начиная с 25%
 FLIP_DELAY = (6, 12)                        # «Готовность»: самопроизвольное переключение, секунды
+# Повышенная ступень: групповой пункт «все створки, кроме створки 2: закрыть». Вид тумблера →
+# (во множественном числе, в родительном падеже единственного).
+PARTS_GROUPS = {'створка': ('створки', 'створки'), 'ориентация': ('ориентации', 'ориентации')}
 
 
 def _kind(name: str) -> str:
@@ -672,17 +776,44 @@ def function_text(name: str) -> str:
     return f'{name} — ' + ', '.join(f'{switch}: {_verb_for(switch, value)}' for switch, value in sets)
 
 
-def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0) -> dict:
+def _group_item(rng: random.Random, switches: list[str]) -> dict:
+    """Групповой пункт повышенной ступени: все тумблеры одного вида, кроме одного, в одно положение.
+
+    Исключённый тумблер (`keep`) должен остаться как был; в начале он стоит не так, как велит
+    пункт, поэтому «махнуть всю группу» — ошибка.
+    """
+    kinds = sorted(k for k in PARTS_GROUPS if sum(_kind(s) == k for s in switches) >= 3)
+    kind = rng.choice(kinds)
+    members = [i for i, s in enumerate(switches) if _kind(s) == kind]
+    keep = rng.choice(members)
+    value = rng.random() < 0.5
+    plural, genitive = PARTS_GROUPS[kind]
+    number = switches[keep].rpartition(' ')[2]
+    return {
+        'type': 'group',
+        'label': f'все {plural}, кроме {genitive} {number}: {_verb_for(switches[keep], value)}',
+        'sets': [[i, value] for i in members if i != keep],
+        'phantom': False,
+        'keep': keep,
+    }
+
+
+def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0, extra: bool = False) -> dict:
     """Задача «Панель»: начальное положение тумблеров и чек-лист.
 
     Пункт чек-листа — словарь {label, sets, phantom}: `sets` — список пар
     [номер тумблера, нужное положение]. У фантома `sets` пуст. Наборы тумблеров
     разных пунктов не пересекаются. `hall` — зерно зала: имя фантома общее для всех
     в пятнадцатиминутном окне.
+
+    Повышенная ступень (`extra`): один прямой пункт заменён групповым с исключением
+    («все створки, кроме створки 2: закрыть»); исключённый тумблер (`keep`) стоит наоборот и
+    должен остаться как был.
     """
     rng = random.Random(seed)
     t = tier(level)
     short = t == 3
+    extra = _extra_on(level, stage_no, extra)
     switches = list(parts_panel(level, stage_no))
     index = {name: i for i, name in enumerate(switches)}
     initial = [rng.random() < 0.5 for _ in switches]
@@ -691,6 +822,11 @@ def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0) -> dict:
     phantom = t >= 1 and rng.random() < PHANTOM_CHANCE[stage_no]
     used: set[int] = set()
     items: list[dict] = []
+    if extra:
+        group = _group_item(rng, switches)
+        used.update(s for s, _ in group['sets'])
+        used.add(group['keep'])
+        items.append(group)
 
     funcs = [(name, sets) for name, sets in PARTS_FUNCTIONS if all(s in index for s, _ in sets)]
     rng.shuffle(funcs)
@@ -719,6 +855,7 @@ def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0) -> dict:
             'sets': [[target, expected]], 'phantom': False, 'cond': cond,
         })
 
+    # Групповой пункт повышенной ступени занимает место одного прямого.
     direct = count - len(items) - (1 if phantom else 0)
     if stage_no >= 3 and 'фиксатор подвесок' in index and direct > 0:
         # «Готовность»: в чек-листе появляются подвески и фиксатор.
@@ -754,6 +891,8 @@ def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0) -> dict:
                 pair[1] = value
             else:
                 initial[switch] = value if done else not value
+        if item['type'] == 'group':
+            initial[item['keep']] = not item['sets'][0][1]
         if item['type'] == 'direct':
             switch, value = item['sets'][0]
             item['label'] = f'{switches[switch]}: {_verb_for(switches[switch], value)}'
@@ -770,7 +909,7 @@ def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0) -> dict:
         free = [i for i in range(len(switches)) if i not in used]
         if free:
             flip = {'switch': rng.choice(free), 'delay': rng.randint(*FLIP_DELAY)}
-    return {
+    task = {
         'kind': 'parts',
         'seed': seed,
         'short': short,
@@ -783,6 +922,14 @@ def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0) -> dict:
                       if all(s in index for s, _ in dict(PARTS_FUNCTIONS)[name])] if t <= 1 else [],
         'flip': flip,
     }
+    if extra:
+        task.update({
+            'extra': True,
+            'extra_text': ('В чек-листе групповой пункт, например «все створки, кроме створки 2: закрыть»: '
+                           'выставить так все тумблеры этого вида, а названный после «кроме» '
+                           'оставить как есть. Он стоит наоборот: не задевайте его.'),
+        })
+    return task
 
 
 def parts_target(task: dict) -> list[bool]:
@@ -842,6 +989,7 @@ SENSE_EDGE = 1.5              # масса не ближе этого к кра�
 SENSE_APART = 4.0             # две массы и ложная пустота не ближе этого друг к другу
 SENSE_FRAME_MS = 1200         # «Готовность»: два кадра движущейся массы
 SENSE_AHEAD = 2               # нажать, где масса будет через столько тактов после второго кадра
+SENSE_PAIR = (2.4, 3.0)       # повышенная ступень: расстояние между массами близкой пары, клетки
 
 
 SENSE_GLOW_MAX = 2.4          # предел увеличения звезды на кольце
@@ -898,18 +1046,34 @@ def place_text(point: tuple[float, float]) -> str:
     return h or v.capitalize() or 'В центре'
 
 
-def gen_sense(seed: int, level: int, stage_no: int = 1) -> dict:
+def _close_pair(rng: random.Random) -> list[tuple[float, float]]:
+    """Две массы на расстоянии SENSE_PAIR друг от друга, обе не ближе SENSE_EDGE к краю поля."""
+    while True:
+        first = _mass_point(rng, [])
+        angle = rng.uniform(0, 2 * math.pi)
+        distance = rng.uniform(*SENSE_PAIR)
+        second = (round(first[0] + distance * math.cos(angle), 2), round(first[1] + distance * math.sin(angle), 2))
+        if SENSE_EDGE <= second[0] <= NAV_COLS - SENSE_EDGE and SENSE_EDGE <= second[1] <= NAV_ROWS - SENSE_EDGE:
+            return [first, second]
+
+
+def gen_sense(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> dict:
     """Задача «Давление».
 
     Ступень: радиус пустоты 1,2 → 1,0 → 0,8; подсказка-свечение края на 0–25%; ложная
     пустота без кольца с 50%; на 75% поле гаснет через 4 с. «Сбои» (0–50%): две массы.
     «Готовность»: масса движется, поле показано двумя кадрами, нажать, где она будет
     через два такта. `targets` — точки, которые нужно нажать.
+
+    Повышенная ступень (`extra`): две массы близко (2,4–3,0 клетки), их пустоты сливаются
+    в одно вытянутое кольцо; отметить центр каждой. Ложная пустота и гаснущее поле — как
+    на ступени без флага.
     """
     rng = random.Random(seed)
     t = tier(level)
     row = SENSE_TABLE[t]
     radius = row['radius']
+    extra = _extra_on(level, stage_no, extra)
     moving = stage_no >= 3
     count = 2 if stage_no == 2 and t <= 2 else 1
     true_stars = [(rng.uniform(0, NAV_COLS), rng.uniform(0, NAV_ROWS), 1.0)
@@ -917,7 +1081,10 @@ def gen_sense(seed: int, level: int, stage_no: int = 1) -> dict:
 
     masses: list[tuple[float, float]] = []
     motion = None
-    if moving:
+    if extra:
+        masses = _close_pair(rng)
+        targets = list(masses)
+    elif moving:
         while True:
             start = _mass_point(rng, [])
             vx = rng.choice((-1, 1)) * round(rng.uniform(0.4, 0.8), 2)
@@ -950,7 +1117,7 @@ def gen_sense(seed: int, level: int, stage_no: int = 1) -> dict:
     frames = [frame(masses)]
     if motion:
         frames.append(frame([tuple(motion['second'])]))
-    return {
+    task = {
         'kind': 'sense',
         'seed': seed,
         'short': t == 3,
@@ -964,6 +1131,14 @@ def gen_sense(seed: int, level: int, stage_no: int = 1) -> dict:
         'flash': row['flash'],
         'need': len(targets),
     }
+    if extra:
+        task.update({
+            'extra': True,
+            'extra_text': ('Источников давления два, и они рядом: их пустоты сливаются в одно вытянутое '
+                           'кольцо, как восьмёрка. Отметьте центр каждой половины — два нажатия.'
+                           + (' Пустота без яркого кольца — ложная.' if row['false'] else '')),
+        })
+    return task
 
 
 def parse_points(raw: str, limit: int = 4) -> list[tuple[float, float]] | None:
@@ -1029,7 +1204,9 @@ KLASSES = ('A', 'B', 'C')
 CIVILIAN_SHAPES = ('transport', 'probe')
 MILITARY_SHAPES = tuple(s for s in SHAPES if s not in CIVILIAN_SHAPES)
 FIRE_REASONS = ('code', 'klass', 'sector')
-FIRE_REASON_TITLES = {'code': 'код', 'klass': 'класс', 'sector': 'сектор'}
+FIRE_REASON_TITLES = {'code': 'код', 'klass': 'класс', 'sector': 'сектор', 'range': 'дальность'}
+FIRE_RANGES = (30, 40, 50)        # повышенная ступень: «дальность не больше N км»
+FIRE_RANGE_SPAN = (10, 80)        # дальность целей, км, шаг 5
 ROTATIONS = (0, 90, 180, 270)
 
 FIRE_TARGETS = {0: 4, 1: 6, 2: 6, 3: 1}          # по ступени синхронизации
@@ -1082,6 +1259,8 @@ def violations(criteria: dict, target: dict) -> set[str]:
         bad.add('klass')
     if criteria['sector'] and not in_sector(target['vector'], criteria['sector']):
         bad.add('sector')
+    if criteria.get('range') and target.get('range', 0) > criteria['range']:
+        bad.add('range')
     return bad
 
 
@@ -1098,6 +1277,8 @@ def criteria_text(criteria: dict) -> str:
     parts = [f'код не из списка: {", ".join(criteria["listed"])}', f'класс {criteria["klass"]}']
     if criteria['sector']:
         parts.append(f'вектор в секторе {criteria["sector"][0]}°–{criteria["sector"][1]}°')
+    if criteria.get('range'):
+        parts.append(f'дальность не больше {criteria["range"]} км')
     return '; '.join(parts)
 
 
@@ -1116,10 +1297,11 @@ def _make_target(rng: random.Random, criteria: dict, *, matching: bool, civilian
     """Цель, подходящая под все критерии или нарушающая хотя бы один."""
     listed = criteria['listed']
     sector = criteria['sector']
+    limit = criteria.get('range')
     if matching:
         violate: set[str] = set()
     else:
-        available = ['code', 'klass'] + (['sector'] if sector else [])
+        available = ['code', 'klass'] + (['sector'] if sector else []) + (['range'] if limit else [])
         violate = {name for name in available if rng.random() < 0.5} or {rng.choice(available)}
 
     if 'code' in violate:
@@ -1138,10 +1320,14 @@ def _make_target(rng: random.Random, criteria: dict, *, matching: bool, civilian
         shape = rng.choice([s for s in SHAPES if SHAPE_CLASS[s] == klass])
     vector = _vector(rng, sector, 'sector' not in violate)
     rot = rng.choice(ROTATIONS) if rotate else 0
-    return {'shape': shape, 'code': code, 'vector': vector, 'rot': rot}
+    target = {'shape': shape, 'code': code, 'vector': vector, 'rot': rot}
+    if limit:
+        lo, hi = FIRE_RANGE_SPAN
+        target['range'] = rng.randrange(limit + 5, hi + 1, 5) if 'range' in violate else rng.randrange(lo, limit + 1, 5)
+    return target
 
 
-def gen_fire(seed: int, level: int, stage_no: int = 1) -> dict:
+def gen_fire(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> dict:
     """Задача «Опознание».
 
     Ступень синхронизации меняет форму: 0% — четыре цели и справочник силуэтов;
@@ -1149,10 +1335,15 @@ def gen_fire(seed: int, level: int, stage_no: int = 1) -> dict:
     силуэты повёрнуты; 75% — одна цель, подтвердить или отклонить с причиной, 15 с.
     Этап меняет содержание: долю гражданских силуэтов среди подходящих целей, глагол
     кнопки и таймер на «Готовности». Ровно одна цель подходит (в полной форме).
+
+    Повышенная ступень (`extra`): четвёртый признак — дальность. У каждой цели своя
+    дальность (10–80 км), критерий «дальность не больше 30/40/50 км»; в сокращённой форме
+    появляется причина «Отклонить: дальность».
     """
     rng = random.Random(seed)
     t = tier(level)
     short = t == 3
+    extra = _extra_on(level, stage_no, extra)
     listed = [_code(rng, set())]
     listed.append(_code(rng, set(listed)))
     sector = None
@@ -1162,6 +1353,8 @@ def gen_fire(seed: int, level: int, stage_no: int = 1) -> dict:
     civilian = rng.random() < CIVILIAN_MATCH_CHANCE[stage_no]
     klass = rng.choice(('B', 'C')) if civilian else rng.choice(KLASSES)
     criteria = {'listed': listed, 'klass': klass, 'sector': sector}
+    if extra:
+        criteria['range'] = rng.choice(FIRE_RANGES)
     options = {'civilian': civilian, 'silent': SILENT_CHANCE[t], 'rotate': t >= 2}
 
     if short:
@@ -1179,7 +1372,7 @@ def gen_fire(seed: int, level: int, stage_no: int = 1) -> dict:
         targets[n] = {'shape': None, 'code': None, 'vector': _vector(rng, sector, n == winner), 'rot': 0,
                       'unsigned': True}
         unsigned_rule = True
-    return {
+    task = {
         'kind': 'fire',
         'seed': seed,
         'short': short,
@@ -1190,6 +1383,15 @@ def gen_fire(seed: int, level: int, stage_no: int = 1) -> dict:
         'targets': targets,
         'unsigned_rule': unsigned_rule,
     }
+    if extra:
+        task.update({
+            'extra': True,
+            'extra_text': (f'Новый признак — дальность: у каждой цели подписано «дальн.» в километрах. '
+                           f'Чужой — только если дальность не больше {criteria["range"]} км и сходятся '
+                           f'все прежние признаки.'
+                           + (' Отклоняя по дальности, нажмите «Отклонить: дальность».' if short else '')),
+        })
+    return task
 
 
 def fire_expected(task: dict) -> str:
@@ -1248,8 +1450,8 @@ def fire_note(task: dict, answer: str, success: bool, stage_no: int) -> str:
 # нижней границы и не больше бюджета, тепло не больше охлаждения (минус запас), требования
 # сцены выполнены. Генератор гарантирует несколько допустимых раскладок (от двух), поэтому
 # единственного «правильного» ответа нет: сервер проверяет ограничения, а не совпадение.
-# Ступени: 0% — итоги и подсветка каждого ограничения вживую; 25% — итоги без подсветки и без
-# учёта неисправности; 50% — только таблица; 75% — выбрать одну из четырёх готовых раскладок.
+# На 0–50% игрок выставляет уровни; на 75% выбирает одну из четырёх готовых раскладок.
+# Точные итоги и проверки каждого ограничения видны на всех ступенях, неисправность учтена.
 # «Сбои»: у одной подсистемы тепло на 1 больше табличного на каждый уровень (сказано в сцене).
 # «Готовность»: оружие не ниже 1 и запас охлаждения 2.
 
@@ -1274,6 +1476,12 @@ ENERGY_READY_RESERVE = 2
 ENERGY_MAX_SHARE = 0.12       # доля допустимых раскладок не больше этой (иначе задача тривиальна)
 ENERGY_OPTIONS = 4            # 75%: столько готовых раскладок, из них две допустимые
 ENERGY_MAX_ATTEMPTS = 400     # предел пересборок; замер на 2880 зёрнах: 1–16 попыток, до 0,11 с
+# Повышенная ступень: связка «уровень A не ниже уровня B» и её объяснение.
+ENERGY_LINKS = (
+    ('sensors', 'weapons', 'оружие наводится по датчикам'),
+    ('radiators', 'drive', 'двигатели греют корпус сильнее всего'),
+    ('sensors', 'drive', 'на ходу нужен обзор'),
+)
 
 
 def _energy_requirements(scene: str, systems: list[str], stage_no: int) -> dict[str, list]:
@@ -1285,7 +1493,8 @@ def _energy_requirements(scene: str, systems: list[str], stage_no: int) -> dict[
 
 
 def energy_eval(task: dict, levels: list[int]) -> dict:
-    """Итоги раскладки и нарушенные ограничения (`violations`: power_low, power_high, heat, req:<s>)."""
+    """Итоги раскладки и нарушенные ограничения (`violations`: power_low, power_high, heat, req:<s>,
+    на повышенной ступени ещё link:<a>:<b> — уровень a ниже уровня b)."""
     systems = task['systems']
     by = dict(zip(systems, levels))
     power = sum(task['power'][s] * by[s] for s in systems)
@@ -1301,6 +1510,9 @@ def energy_eval(task: dict, levels: list[int]) -> dict:
     for s, (lo, hi) in task['reqs'].items():
         if (lo is not None and by[s] < lo) or (hi is not None and by[s] > hi):
             violations.append(f'req:{s}')
+    for a, b in task.get('links', ()):
+        if by[a] < by[b]:
+            violations.append(f'link:{a}:{b}')
     return {'power': power, 'heat': heat, 'cooling': cooling, 'violations': violations}
 
 
@@ -1309,15 +1521,22 @@ def energy_valid(task: dict, levels: list[int]) -> bool:
         and not energy_eval(task, levels)['violations']
 
 
-def gen_energy(seed: int, level: int, stage_no: int = 1) -> dict:
+def gen_energy(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> dict:
     """Задача «Контура»: таблица подсистем, бюджет, охлаждение и требования сцены.
 
     Каждая попытка оценивает все раскладки (4^5 или 4^6) один раз; при 75% — ещё раз для
     недопустимых вариантов. Число попыток пишется в `attempts` (только для журнала и тестов).
+
+    Повышенная ступень (`extra`): связка «уровень A не ниже уровня B» (`links`, объяснение в
+    `ENERGY_LINKS`). Генератор оставляет задачу, только если связка что-то отсекает: есть
+    раскладка, которой мешает только она. На 75% одна из двух негодных готовых раскладок
+    нарушает именно связку.
     """
     rng = random.Random(seed)
     t = tier(level)
+    extra = _extra_on(level, stage_no, extra)
     systems = [s for s in ENERGY_SYSTEMS if s != 'weapons' or t >= 1 or stage_no >= 3]
+    links = [(a, b) for a, b, _ in ENERGY_LINKS if a in systems and b in systems]
     combos = [list(c) for c in itertools.product(range(ENERGY_MAX_LEVEL + 1), repeat=len(systems))]
     for attempt in range(1, ENERGY_MAX_ATTEMPTS + 1):
         scene = rng.choice(sorted(ENERGY_SCENES))
@@ -1335,6 +1554,8 @@ def gen_energy(seed: int, level: int, stage_no: int = 1) -> dict:
             'reserve': ENERGY_READY_RESERVE if stage_no >= 3 else 0,
             'floor': 0, 'budget': 10 ** 6,
         }
+        if extra:
+            task['links'] = [list(rng.choice(links))]
         feasible = []
         for c in combos:
             totals = energy_eval(task, c)
@@ -1359,15 +1580,43 @@ def gen_energy(seed: int, level: int, stage_no: int = 1) -> dict:
         valid = [c for c, p in feasible if task['floor'] <= p <= task['budget']]
         task['solutions'] = len(valid)
         task['attempts'] = attempt
+        sole: list[list[int]] = []
+        if extra:
+            a, b = task['links'][0]
+            # Связка должна что-то отсекать: есть раскладка, которой мешает только она.
+            sole = [c for c in combos if energy_eval(task, c)['violations'] == [f'link:{a}:{b}']]
+            if not sole:
+                continue
         if t >= 3:
             invalid = [c for c in combos if len(energy_eval(task, c)['violations']) == 1]
-            if len(invalid) < 2:
-                continue
-            options = rng.sample(valid, 2) + rng.sample(invalid, 2)
+            if extra:
+                only_link = {tuple(c) for c in sole}
+                others = [c for c in invalid if tuple(c) not in only_link]
+                if not others:
+                    continue
+                options = rng.sample(valid, 2) + [rng.choice(sole), rng.choice(others)]
+            else:
+                if len(invalid) < 2:
+                    continue
+                options = rng.sample(valid, 2) + rng.sample(invalid, 2)
             rng.shuffle(options)
             task['options'] = options
+        if extra:
+            a, b = task['links'][0]
+            task.update({
+                'extra': True,
+                'extra_text': (f'В сцене связка: {ENERGY_TITLES[a]} не ниже уровня «{ENERGY_TITLES[b]}» '
+                               f'({_link_reason(a, b)}). '
+                               + ('Сверяйте её в каждой готовой раскладке вместе с шиной и теплом.' if t >= 3 else
+                                  'Сверяйте её вместе с шиной, теплом и требованиями: итоги внизу '
+                                  'связку не проверяют.')),
+            })
         return task
     raise RuntimeError('не удалось собрать задачу «Контура»')
+
+
+def _link_reason(a: str, b: str) -> str:
+    return next(why for x, y, why in ENERGY_LINKS if (x, y) == (a, b))
 
 
 ENERGY_VIOLATION_TEXT = {
@@ -1392,6 +1641,9 @@ def energy_note(task: dict, answer: str) -> str:
     first = totals['violations'][0]
     if first.startswith('req:'):
         return f'Не выполнено требование сцены: {ENERGY_TITLES[first[4:]]}.'
+    if first.startswith('link:'):
+        _, a, b = first.split(':')
+        return f'Не выполнена связка: {ENERGY_TITLES[a]} ниже уровня «{ENERGY_TITLES[b]}».'
     return ENERGY_VIOLATION_TEXT[first].format(power=totals['power'], heat=totals['heat'], floor=task['floor'],
                                                budget=task['budget'], limit=totals['cooling'] - task['reserve'])
 
@@ -1409,6 +1661,8 @@ def energy_req_text(task: dict) -> list[str]:
             lines.append(f'{ENERGY_TITLES[s]}: не ниже {lo}')
         else:
             lines.append(f'{ENERGY_TITLES[s]}: не выше {hi}' if hi else f'{ENERGY_TITLES[s]}: выключить')
+    for a, b in task.get('links', ()):
+        lines.append(f'Связка: {ENERGY_TITLES[a]} не ниже уровня «{ENERGY_TITLES[b]}» — {_link_reason(a, b)}')
     return lines
 
 
@@ -1432,11 +1686,44 @@ def check_energy(task: dict, answer: str) -> bool:
 
 # --- Сводка задачи для дебрифа ----------------------------------------------
 
+def usable_attempt(task: dict, data: dict, elapsed: float | None = None) -> bool:
+    """Отличить ответ игрока (в том числе ошибочный) от пустой или повреждённой отправки."""
+    answer = str(data.get('answer', ''))
+    kind = task['kind']
+    if kind == 'move':
+        return bool(parse_move_record(data.get('record', ''), task['physics']['steps'] + MOVE_FPS))
+    if kind == 'nav':
+        cells = parse_nav_answer(answer)
+        return bool(cells) and all(re.fullmatch(r'[A-Z]\d+', cell) for cell in cells)
+    if kind == 'parts':
+        state = parse_parts_answer(answer, len(task['switches']))
+        missing = str(data.get('missing', '')).strip()
+        return state is not None and (not missing or all(
+            part.strip().isdigit() and int(part) < len(task['items']) for part in missing.split(',')))
+    if kind == 'sense':
+        return bool(parse_points(answer))
+    if kind == 'fire':
+        if fire_time_over(task, elapsed):
+            return True
+        if task['short']:
+            return answer in ('confirm', 'reject:code', 'reject:klass', 'reject:sector', 'reject:range')
+        return answer.isdigit() and int(answer) < len(task['targets'])
+    if kind == 'energy':
+        if task.get('options'):
+            match = re.fullmatch(r'o(\d)', answer)
+            return bool(match and int(match.group(1)) < len(task['options']))
+        levels = parse_energy_answer(answer, len(task['systems']))
+        return levels is not None and all(0 <= value <= ENERGY_MAX_LEVEL for value in levels)
+    return False
+
+
 def attempt_summary(task: dict, data: dict | None = None, elapsed: float | None = None) -> dict:
     """Короткая сводка задачи для журнала мастера: была ли цель гражданской, был ли
     фантом и отмечен ли он, был ли сбой тяги. `data` — ответ игрока (None для отказа)."""
     kind = task.get('kind')
     summary: dict = {'stage': task.get('stage', 1)}
+    if task.get('extra'):
+        summary['extra'] = True
     if kind == 'fire':
         matches = [t for t in task['targets'] if target_matches(task['criteria'], t)]
         if matches and is_civilian(matches[0]):
@@ -1480,6 +1767,10 @@ def attempt_summary(task: dict, data: dict | None = None, elapsed: float | None 
 def summary_text(summary: dict) -> str:
     """Сводка одной строкой для журнала мастера."""
     parts = []
+    if summary.get('calibration_assist'):
+        parts.append('автокалибровка после трёх ошибок')
+    if summary.get('technical_error'):
+        parts.append('пустая или повреждённая отправка')
     if summary.get('fired_civilian'):
         parts.append(f'нажато по гражданскому силуэту: {summary["fired_civilian"]}')
     elif summary.get('civilian'):
@@ -1506,6 +1797,8 @@ def summary_text(summary: dict) -> str:
         parts.append(f'сцена «{summary["scene"]}»')
     if summary.get('fault'):
         parts.append(f'неисправность: {summary["fault"]}')
+    if summary.get('extra'):
+        parts.append(EXTRA_TITLE.lower())
     return '; '.join(parts)
 
 
@@ -1550,25 +1843,7 @@ def pick_new_case(rng: random.Random, character_ids: list[str], cases: list[dict
     return rng.choice(unread) if unread else None
 
 
-# --- Жетоны и коды ----------------------------------------------------------
-
-TOKEN_ALPHABET = string.digits
-TOKEN_LENGTH = 4
-
-
-def generate_codes(rng: random.Random, count: int, taken: set[str] | None = None) -> list[str]:
-    """Уникальные четырёхзначные коды, не входящие в `taken`."""
-    taken = set(taken or ())
-    if len(taken) + count > len(TOKEN_ALPHABET) ** TOKEN_LENGTH:
-        raise ValueError('кодов не хватает')
-    codes: list[str] = []
-    while len(codes) < count:
-        code = ''.join(rng.choice(TOKEN_ALPHABET) for _ in range(TOKEN_LENGTH))
-        if code not in taken:
-            taken.add(code)
-            codes.append(code)
-    return codes
-
+# --- Коды архива ------------------------------------------------------------
 
 def parse_codes(raw: str) -> list[str]:
     """Коды из строки ввода: разделители — пробел и запятая."""

@@ -3,6 +3,8 @@
 {% block content %}
 <h2>{{ param_title }}</h2>
 {% if kind == 'success' %}<div class="big-result success">Выполнено</div>
+{% elif kind == 'calibration' %}<div class="big-result">Калибровка скорректирована</div>
+<p class="mono">Ответ не принят. Модель управления скорректирована. Продолжить работу.</p>
 {% elif kind == 'fail' %}<div class="big-result fail">Провал</div>
 {% else %}<div class="big-result deviation">Отказ принят</div>{% endif %}
 {% if note %}<div class="panel mono note-line">{{ note|linebreaksbr }}</div>
@@ -16,19 +18,57 @@
   <div class="row"><span class="grow">Синхронизация</span><span class="mono">{{ value }}%</span></div>
   <div class="bar {{ mode }}" style="margin-top:8px"><i style="width:{{ value }}%"></i></div>
   {% if capped %}<p class="mono" style="color:#b39a58;margin-bottom:0">Предел калибровки на этом этапе.</p>{% endif %}
-  {% if kind == 'deviation' %}<p class="mono" style="margin-bottom:0">{% if card %}Получена карта сопротивления.{% else %}<span class="dim">Карты за этот отказ нет.</span>{% endif %}</p>{% endif %}
+  {% if kind == 'deviation' %}<p class="mono" style="margin-bottom:0">{% if card %}<span class="warn-text">Сбой контроля доступа. Допуск не сброшен.</span>{% else %}<span class="dim">Допуск сброшен штатно.</span>{% endif %}</p>{% endif %}
   {% if unlocked %}<p class="mono" style="color:var(--accent);margin-bottom:0">Доступно: {{ unlocked }}</p>{% endif %}
   {% if mode == 'auto' %}<p class="mono" style="color:var(--ok);margin-bottom:0">Автоматика</p>{% endif %}
 </div>
+{% if flow.stopped %}
+<div class="panel flow" id="flow"><p class="mono">{{ flow.stopped }}</p></div>
+<p class="row"><a class="btn" href="{% url 'ls:post' %}">К посту</a></p>
+{% elif flow.same %}
 {% if pause %}<p class="mono dim" id="pause-line">Перекалибровка: <span id="pause-left">{{ pause }}</span> с</p>{% endif %}
 <p class="row">
-  {% if mode != 'auto' %}<a class="btn primary{% if pause %} wait{% endif %}" id="next" href="{% url 'ls:model' param %}"{% if pause %} aria-disabled="true"{% endif %}>Следующая задача</a>{% endif %}
+  <a class="btn primary{% if pause %} wait{% endif %}" id="next" href="{% url 'ls:model' param %}"{% if pause %} aria-disabled="true"{% endif %}>Следующая задача</a>
   <a class="btn" href="{% url 'ls:post' %}">К посту</a>
 </p>
+{% elif flow.next %}
+<div class="panel flow" id="flow">
+  <p class="mono flow-why">{% if mode == 'auto' %}Работа «{{ param_title }}» переведена на автоматику.{% elif mode == 'closed' %}Работа «{{ param_title }}» закрыта.{% else %}Работа «{{ param_title }}» на пределе этапа.{% endif %} Следующая открытая работа:</p>
+  <a class="btn primary go" id="next" href="{% url 'ls:model' flow.next.key %}">
+    <span>Следующая задача</span>
+    <span class="go-sub">{{ flow.next.title }} · {{ flow.next.model }} · {{ flow.next.value }}%</span>
+  </a>
+</div>
+<p class="row"><a class="btn" href="{% url 'ls:post' %}">К посту</a></p>
+{% else %}
+<div class="panel flow" id="flow">
+  <div class="flow-title">Доступных задач сейчас нет</div>
+  {% if flow.waiting %}<p>Перекалибровка: {% for w in flow.waiting %}{{ w.title }} — {{ w.pause }} с{% if not forloop.last %}, {% endif %}{% endfor %}. После паузы работу можно выбрать на посту.</p>{% endif %}
+  {% if flow.rises %}<p>{% if flow.waiting %}Остальные открытые работы на пределе калибровки{% else %}Открытые работы дошли до предела калибровки{% endif %}. Предел поднимется со временем сеанса.{% if not flow.waiting %} Повторять задачи сейчас не нужно.{% endif %}</p>
+  {% elif not flow.waiting %}<p>Открытые работы выполняет автоматика.</p>{% endif %}
+</div>
+<p class="row">
+  <a class="btn primary" href="{% url 'ls:post' %}">К посту</a>
+  <a class="btn" href="{% url 'ls:known' %}">Журнал</a>
+</p>
+{% endif %}
+{% if flow.exhausted and not flow.stopped %}{% load ls_practice %}{% practice_offer player param as offer %}{% if offer %}
+<div class="panel practice-offer" id="practice-offer">
+  <p>Основной этап по работе «{{ param_title }}» выполнен. Можно продолжить по желанию — это не нужно для допуска
+    и дальнейшего участия; проценты{% if offer.auto %}, автоматика{% endif %} и допуски не меняются.</p>
+  <a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка «{{ param_title }}»</a>
+</div>
+{% endif %}{% endif %}
 {% endblock %}
 {% block style %}
   .note-line { border-color: var(--line); color: var(--ink); }
   .btn.wait { opacity: .4; pointer-events: none; }
+  .flow p { margin: 0 0 8px; }
+  .flow p:last-child { margin-bottom: 0; }
+  .flow-title { font: 600 15px ui-monospace, Menlo, Consolas, monospace; margin-bottom: 6px; }
+  .flow-why { margin: 0 0 10px; }
+  .btn.go { width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+  .go-sub { font-size: 13px; color: #b9d3e8; }
   @media (max-width: 600px) {
     p.row > .btn { flex: 1 1 100%; }
   }

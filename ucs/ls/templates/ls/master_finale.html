@@ -31,7 +31,7 @@
 
 <h2>Заявки</h2>
 <div class="panel table-wrap"><table>
-  <tr><th>Позывной</th><th>Звено</th><th>Заявка</th><th>Смен</th><th>Подтверждение</th><th>Движение / Питание</th><th>Уклонение</th><th>Канал</th></tr>
+  <tr><th>Позывной</th><th>Звено</th><th>Заявка</th><th>Смен</th><th>Подтверждение</th><th>Движение / Питание</th><th>Уклонение</th><th>Рация</th></tr>
   {% for r in rows %}
   <tr><td>{{ r.player.callsign }}</td><td>{{ r.player.flight.name }}</td><td>{{ r.claim }}</td>
     <td class="mono">{{ r.c.changes|default:"0" }}</td>
@@ -40,15 +40,16 @@
     <td>{% if r.evade %}доступно{% if r.granted %} (допуск){% endif %}{% elif finale.phase == 'closed' or finale.phase == 'open' %}
       <form method="post">{% csrf_token %}<input type="hidden" name="op" value="grant_evade"><input type="hidden" name="player" value="{{ r.player.pk }}"><button class="small">выдать</button></form>
       {% else %}нет{% endif %}</td>
-    <td>{% if r.player.radio_level >= 2 %}есть{% elif finale.phase != 'resolved' %}
-      <form method="post">{% csrf_token %}<input type="hidden" name="op" value="grant_channel"><input type="hidden" name="player" value="{{ r.player.pk }}"><button class="small">выдать</button></form>{% endif %}</td></tr>
+    <td>{% if r.radio_status == 'issued' %}<span class="tag open">у игрока</span>{% elif r.radio_status == 'pending' %}<span class="tag closed">ждёт выдачи</span>{% elif finale.phase != 'resolved' %}
+      <form method="post">{% csrf_token %}<input type="hidden" name="op" value="radio_grant"><input type="hidden" name="player" value="{{ r.player.pk }}"><button class="small">бесплатный запрос</button></form>{% else %}—{% endif %}</td></tr>
   {% endfor %}
 </table></div>
 <form method="post" class="row">
   {% csrf_token %}
   {% if finale.phase == 'closed' or finale.phase == 'open' %}<button name="op" value="grant_evade" class="small">Уклонение всем</button>{% endif %}
-  {% if finale.phase != 'resolved' %}<button name="op" value="grant_channel" class="small">Устойчивый канал всем</button>{% endif %}
+  {% if finale.phase != 'resolved' %}<button name="op" value="radio_grant_all" class="small" onclick="return confirm('Создать бесплатный запрос рации всем? Выдачу подтверждайте на странице игры.');">Бесплатный запрос рации всем</button>{% endif %}
 </form>
+<p class="dim" style="font-size:13px">Рация для финала не нужна: в общем финале говорить вслух можно всем. Бесплатный запрос только ставит игрока в очередь; рацию выдают руками и отмечают «Выдана» на <a href="{% url 'ls:master_game' game.pk %}#radio">странице игры</a>.</p>
 {% if finale.phase == 'open' %}
 <form method="post" style="margin:12px 0" onsubmit="return confirm('Вернуть финал в закрытый? Посты вернутся к работам.');">{% csrf_token %}
   <input type="hidden" name="expect" value="{{ finale.phase }}"><button name="op" value="closed">Вернуть в закрытый</button></form>

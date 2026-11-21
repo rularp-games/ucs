@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import live, views
+from . import live, practice, views
 
 app_name = 'ls'
 
@@ -11,6 +11,7 @@ urlpatterns = [
     path('post/', views.post, name='post'),
     path('post/state/', views.post_state, name='post_state'),
     path('post/model/<str:param>/', views.model, name='model'),
+    path('post/practice/<str:param>/', practice.practice, name='practice'),
     path('post/codes/', views.codes, name='codes'),
     path('post/cards/', views.cards, name='cards'),
     path('post/known/', views.known, name='known'),
@@ -23,5 +24,7 @@ urlpatterns = [
     path('master/<int:game_id>/', views.master_game, name='master_game'),
     path('master/<int:game_id>/action/', views.master_action, name='master_action'),
     path('master/<int:game_id>/player/<int:player_id>/', views.master_player, name='master_player'),
+    path('master/<int:game_id>/materials/', views.master_materials_view, name='master_materials'),
+    path('master/<int:game_id>/player/<int:player_id>/role/', views.master_role, name='master_role'),
     path('master/<int:game_id>/finale/', views.master_finale, name='master_finale'),
 ]

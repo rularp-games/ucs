@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import time
+from datetime import timedelta
 from functools import wraps
 
 from django.contrib import messages
@@ -17,13 +18,14 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from . import engine, services
+from . import engine, master_materials, services
+from .entry_link import entry_link
 from .loader import DOSSIER_PART_TITLES, GENDERS, MEMORY_THEME_TITLES, ContentError, available_contents, get_content, render_gender
-from .models import TOKEN_TTL, FinaleClaim, Game, Player, RadioMessage
+from .models import RADIO_ACTIVE, FinaleClaim, Game, Player, RadioLoan
 from .services import LEVEL_BAD, LEVEL_OK
 
 SESSION_KEY = 'ls_player_id'
-RADIO_LIMIT = 100
+RADIO_HISTORY_LIMIT = 20
 DARK_LIMIT = 10
 
 MODE_LABELS = {
@@ -79,39 +81,65 @@ def flash(request, outcome: services.Outcome) -> None:
         messages.add_message(request, messages.INFO, outcome.payload, extra_tags='payload')
 
 
+def radio_context(player: Player) -> dict:
+    """Физическая рация игрока для шаблонов: действующий запрос или выданная рация (`radio_loan`),
+    статус `none`/`pending`/`issued` (`radio_status`) и `has_radio` — рация на руках. Исторический
+    `Player.radio_level` не читается."""
+    loan = services.active_radio(player)
+    status = services.radio_status(loan)
+    return {'radio_loan': loan, 'radio_status': status, 'has_radio': status == 'issued'}
+
+
 def render_player(request, template: str, context: dict | None = None, status: int = 200):
     """Отрисовка страницы поста: общие поля игрока добавляются ко всем страницам."""
     player = request.player
     base = {
         'player': player,
         'started': player.game.is_started,
-        'has_radio': player.radio_level >= 1,
         'in_finale': services.finale_phase(player.game) != 'closed',
+        **radio_context(player),
     }
     base.update(context or {})
     return render(request, template, base, status=status)
 
 
 def login_view(request):
+    """Вход на пост: сеанс и игрок выбираются из списков, коды не вводятся.
+
+    POST: `game_id`, `player_id`; игрок должен принадлежать выбранному сеансу.
+    GET `?game=<id>` только предвыбирает сеанс (вариант без JavaScript) и не входит."""
     if request.session.get(SESSION_KEY) and Player.objects.filter(pk=request.session[SESSION_KEY]).exists():
         return redirect('ls:post')
     error = ''
     if request.method == 'POST':
-        code = _login_key(request.POST.get('code', ''))
-        callsign = _login_key(request.POST.get('callsign', ''))
-        game = next((g for g in Game.objects.all() if _login_key(g.code) == code), None)
-        player = None
-        if game is not None:
-            player = next(
-                (p for p in game.players.all() if _login_key(p.callsign) == callsign), None
-            )
-        if player is None:
-            error = 'Нет такого сеанса или позывного.'
-        else:
+        game_id = _login_id(request.POST.get('game_id'))
+        player_id = _login_id(request.POST.get('player_id'))
+        player = (
+            Player.objects.filter(pk=player_id, game_id=game_id).first()
+            if game_id and player_id else None
+        )
+        if player is not None:
             request.session.cycle_key()
             request.session[SESSION_KEY] = player.pk
             return redirect('ls:post')
-    return render(request, 'ls/login.html', {'error': error, 'code': request.POST.get('code', '')})
+        error = 'Нет такого сеанса или игрока.'
+    else:
+        game_id = _login_id(request.GET.get('game'))
+    games = list(Game.objects.order_by('-created_at', '-id'))
+    roster: dict[str, list[dict]] = {str(g.pk): [] for g in games}
+    for p in Player.objects.select_related('flight').order_by('game_id', 'flight_id', 'id'):
+        roster[str(p.game_id)].append({'id': p.pk, 'callsign': p.callsign, 'flight': p.flight.name})
+    if len(games) == 1:
+        game_id = games[0].pk
+    selected = str(game_id) if game_id and str(game_id) in roster else ''
+    return render(request, 'ls/login.html', {
+        'error': error,
+        'games': games,
+        'roster': roster,
+        'selected_game': selected,
+        'selected_players': roster.get(selected, []),
+        'entry': entry_link(request),
+    })
 
 
 @require_POST
@@ -120,10 +148,13 @@ def logout_view(request):
     return redirect('ls:login')
 
 
-def _login_key(text: str) -> str:
-    """Ключ сравнения при входе: без регистра, пробелов и дефисов, «ё» как «е».
-    «один один », «Один-один» и «ОДИН-ОДИН» дают один позывной."""
-    return ''.join(ch for ch in text.casefold().replace('ё', 'е') if ch.isalnum())
+def _login_id(value) -> int | None:
+    """Положительный id из формы входа или None: пустое, дробное, отрицательное,
+    не ASCII-цифры и слишком длинное не проходят."""
+    text = (value or '').strip()
+    if not (0 < len(text) <= 9 and text.isascii() and text.isdigit()):
+        return None
+    return int(text) or None
 
 
 def _session_player(request) -> Player | None:
@@ -164,7 +195,7 @@ def post(request):
         'params': _param_rows(player, minutes),
         'stage_cap': services.stage_cap_of(player.game),
         'waiting': not player.game.is_started,
-        'dark_tokens': services.active_tokens(player),
+        'dark_entry': services.active_dark_entry(player),
         'unseen': services.unseen_fragments(player),
         'leak_message': services.LEAK_MESSAGE,
         'tech_note': services.lock_open(content.schedule.tech_note, minutes),
@@ -284,8 +315,7 @@ def _fire_context(task: dict, now: float) -> dict:
 
 
 def _energy_context(task: dict) -> dict:
-    """Таблица «Контура». Коэффициенты и итоги — всегда точные, с неисправностью (`heat_real`);
-    по ступеням скрывается только подсказка «выполнено ли ограничение» (`live_check`)."""
+    """Таблица «Контура»: точные итоги и видимые проверки ограничений на любой ступени."""
     rows = []
     for s in task['systems']:
         lo, hi = task['reqs'].get(s, [None, None])
@@ -298,15 +328,20 @@ def _energy_context(task: dict) -> dict:
     for i, levels in enumerate(task.get('options') or []):
         totals = engine.energy_eval(task, levels)
         options.append({'index': i, 'letter': 'АБВГ'[i],
-                        'levels': [{'title': engine.ENERGY_TITLES[s], 'value': v}
+                        'levels': [{'key': s, 'title': engine.ENERGY_TITLES[s], 'value': v}
                                    for s, v in zip(task['systems'], levels)],
                         'power': totals['power'], 'heat': totals['heat'], 'cooling': totals['cooling']})
+    labels = iter(engine.energy_req_text(task))
+    checks = [dict(key=s, lo=task['reqs'][s][0], hi=task['reqs'][s][1], label=next(labels))
+              for s in task['systems'] if s in task['reqs']]
+    checks.extend(dict(key=a, other=b, label=next(labels)) for a, b in task.get('links', ()))
     return {
         'rows': rows,
         'reqs': engine.energy_req_text(task),
+        'energy_checks': checks,
         'fault_title': engine.ENERGY_TITLES[task['fault']] if task['fault'] else '',
         'live': True,                       # счётчики шины и тепла есть всегда
-        'live_check': task['tier'] == 0,
+        'live_check': True,
         'coeffs': {
             'power': {s: task['power'][s] for s in task['systems']},
             'heat': {r['key']: r['heat_real'] for r in rows},
@@ -314,6 +349,7 @@ def _energy_context(task: dict) -> dict:
             'floor': task['floor'], 'budget': task['budget'], 'reserve': task['reserve'],
         },
         'energy_options': options,
+        'energy_option_values': [dict(zip(task['systems'], values)) for values in task.get('options', ())],
         'levels': list(range(engine.ENERGY_MAX_LEVEL + 1)),
     }
 
@@ -387,9 +423,50 @@ def _current_task(player: Player, param: str, level: int, stage: int, now: float
     return task
 
 
+def _result_flow(player: Player, param: str, minutes: float | None) -> dict:
+    """Следующий шаг со страницы итога — по состоянию после ответа, вместе со скрытой автокалибровкой.
+
+    `same` — у ветки `param` есть очередная задача: «Следующая задача» ведёт в неё же. Иначе ветка
+    исчерпана (`exhausted`: предел этапа — `at_cap`, автоматика или закрыта), и `next` — другая открытая
+    ветка не на пределе, не на автоматике и не на перекалибровке, выбранная так же, как «Следующая
+    операция» поста (`ux_works`). `waiting` — такие ветки на перекалибровке (название, секунды);
+    `rises` — среди открытых есть ветки на пределе, он поднимется со временем сеанса. На паузе и в
+    финале (`stopped` — текст причины) активные тренировки не предлагаются.
+    """
+    from .templatetags.ls_ux import ux_works
+
+    rows = _param_rows(player, minutes)
+    current = next(r for r in rows if r['key'] == param)
+    stopped = services.actions_closed(player.game)
+    flow = {
+        'stopped': stopped.message if stopped else '',
+        'at_cap': current['capped'],
+        'exhausted': current['capped'] or current['mode'] in (engine.MODE_CLOSED, engine.MODE_AUTO),
+        'same': False, 'next': None, 'waiting': [],
+        'rises': any(r['capped'] for r in rows),
+    }
+    if stopped:
+        return flow
+    if not flow['exhausted']:
+        flow['same'] = True
+        return flow
+    others = []
+    for row in rows:
+        if row['key'] == param:
+            continue
+        ready = row['mode'] not in (engine.MODE_CLOSED, engine.MODE_AUTO) and not row['capped']
+        pause = services.pause_seconds(player, row['key']) if ready else 0
+        if pause:
+            flow['waiting'].append({'title': row['title'], 'pause': pause})
+        else:
+            others.append(row)
+    flow['next'] = ux_works(others)['next']
+    return flow
+
+
 def _model_result(request, param: str, before: dict[str, int], kind: str, *, capped: bool = False,
                   card: bool = False, note: str = ''):
-    """Страница итога: «Выполнено», «Провал» или «Отказ принят»."""
+    """Страница итога: «Выполнено», «Провал» или «Отказ принят» и следующий шаг (`flow`)."""
     player = Player.objects.select_related('game', 'flight').get(pk=request.player.pk)
     request.player = player
     values = player.sync_values()
@@ -397,6 +474,7 @@ def _model_result(request, param: str, before: dict[str, int], kind: str, *, cap
     unlocked = [engine.PARAM_TITLES[key] for key in engine.PARAMS
                 if key != param and engine.is_open(values, key, minutes, player.fire_granted)
                 and not engine.is_open(before, key, minutes, player.fire_granted)]
+    flow = _result_flow(player, param, minutes)
     return render_player(request, 'ls/model_result.html', {
         'param': param,
         'param_title': engine.PARAM_TITLES[param],
@@ -404,10 +482,12 @@ def _model_result(request, param: str, before: dict[str, int], kind: str, *, cap
         'value': values[param],
         'mode': services.param_mode(player, param, minutes),
         'unlocked': ', '.join(unlocked),
-        'capped': capped,
+        'capped': capped or flow['at_cap'],
+        'flow': flow,
         'card': card,
+        'fault_message': services.ACCESS_FAULT_MESSAGE if card else '',
         'note': note,
-        'pause': services.pause_seconds(player, param) if kind == 'fail' else 0,
+        'pause': services.pause_seconds(player, param) if kind == 'fail' and flow['same'] else 0,
         'active': 'post',
     })
 
@@ -431,6 +511,9 @@ def model(request, param):
     stage = services.stage_of(player.game)
 
     if request.method == 'POST':
+        if request.POST.get('practice'):
+            # Ответ дополнительной работы (`practice.py`) обычную задачу не снимает и не засчитывается.
+            return redirect('ls:practice', param=param)
         if mode == engine.MODE_AUTO:
             return redirect('ls:model', param=param)
         before = player.sync_values()
@@ -448,11 +531,14 @@ def model(request, param):
         now = time.time()
         success, note = _check_task(param, task, request.POST, now)
         summary = engine.attempt_summary(task, request.POST, now - task['issued_at'])
+        if not success and not engine.usable_attempt(task, request.POST, now - task['issued_at']):
+            summary['technical_error'] = True
         capped = services.record_attempt(player, param, success, stage, summary)
         if capped is None:
             flash(request, services.actions_closed(player.game) or services.MANUAL)
             return redirect('ls:finale' if player.game.is_started else 'ls:post')
-        return _model_result(request, param, before, 'success' if success else 'fail', capped=capped, note=note)
+        kind = 'success' if success else 'calibration' if player.get_sync(param) > before[param] else 'fail'
+        return _model_result(request, param, before, kind, capped=capped, note=note)
 
     cap = engine.stage_cap(stage)
     context = {
@@ -491,7 +577,7 @@ def model(request, param):
     return render_player(request, f'ls/model_{param}.html', context)
 
 
-# --- Сопротивление ----------------------------------------------------------
+# --- Коды и ошибочные допуски ------------------------------------------------
 
 @player_required
 @finale_guard
@@ -502,9 +588,8 @@ def codes(request):
             flash(request, outcome)
         return redirect('ls:codes')
     return render_player(request, 'ls/codes.html', {
-        'dark_tokens': services.active_tokens(player),
+        'dark_entry': services.active_dark_entry(player),
         'blocked_seconds': services.block_seconds(player),
-        'ttl_minutes': int(TOKEN_TTL.total_seconds() // 60),
         'active': 'codes',
     })
 
@@ -514,7 +599,8 @@ CARD_KINDS = [
     ('flight', 'Сброс реестра звена', 'Внештатно. Новое дело из реестра звена или продолжение открытого. '
                                        'Позывного в реестре нет.'),
     ('archive', 'Сброс архивного сектора', 'Внештатно. Следующая запись сектора. Остальные записи — только по коду.'),
-    ('radio', 'Рация', 'Первая карта открывает эфир, вторая — рацию и на посту.'),
+    ('radio', 'Физическая рация', 'Внештатно. Запрос физического канала: мастер выдаёт рацию; она остаётся '
+                                  'у вас до ближайшего возвращения вашей группы из темноты.'),
 ]
 
 
@@ -599,7 +685,6 @@ def help_view(request):
     context = {
         'player': player,
         'evade_sync': engine.EVADE_SYNC,
-        'ttl_minutes': int(TOKEN_TTL.total_seconds() // 60),
         'help_finale_open': False,
         'finale_phase': 'closed',
         'open_keys': [],
@@ -610,7 +695,7 @@ def help_view(request):
         minutes = player.game.game_minutes()
         context.update({
             'started': player.game.is_started,
-            'has_radio': player.radio_level >= 1,
+            **radio_context(player),
             'in_finale': phase != 'closed',
             'help_finale_open': phase != 'closed',
             'finale_phase': phase,
@@ -627,10 +712,12 @@ def post_state(request):
     """Лёгкое состояние для опроса со всех страниц игрока: без текстов и чужих данных."""
     player = request.player
     fin = services.finale_of(player.game) if services.finale_phase(player.game) != 'closed' else None
+    dark = services.active_dark_entry(player)
     return JsonResponse({
         'phase': fin.phase if fin else 'closed',
         'revision': fin.revision if fin else 0,
-        'tokens': len(services.active_tokens(player)),
+        'dark_id': dark.pk if dark else 0,
+        'in_dark': dark is not None,
         'unseen': services.unseen_fragments(player),
         'started': player.game.is_started,
     })
@@ -696,20 +783,15 @@ def finale_state(request):
 
 @player_required
 def radio(request):
+    """Статус физической рации: запрос, ожидание мастера, выдана, инструкции возврата. Веб-эфира нет:
+    POST принимает только `op=cancel` (отмена своего невыданного запроса), поле `text` игнорируется."""
     player = request.player
-    if player.radio_level < 1:
-        messages.warning(request, 'Рации нет.')
-        return redirect('ls:post')
     if request.method == 'POST':
-        if services.game_paused(player.game):
-            flash(request, services.PAUSED)
-            return redirect('ls:radio')
-        text = request.POST.get('text', '').strip()
-        if text:
-            RadioMessage.objects.create(game=player.game, player=player, text=text[:500])
+        if request.POST.get('op') == 'cancel':
+            flash(request, services.cancel_radio_request(player))
         return redirect('ls:radio')
-    items = RadioMessage.objects.filter(game=player.game).select_related('player')[:RADIO_LIMIT]
-    return render_player(request, 'ls/radio.html', {'items': items, 'active': 'radio'})
+    history = player.radio_loans.order_by('-requested_at', '-id')[:RADIO_HISTORY_LIMIT]
+    return render_player(request, 'ls/radio.html', {'radio_history': history, 'active': 'radio'})
 
 
 # --- Панель мастера ---------------------------------------------------------
@@ -769,6 +851,7 @@ def master_index(request):
         'games': games,
         'contents': [{'name': name, 'flights': content_flights[name]} for name in contents],
         'max_flights': max(content_flights.values(), default=1) or 1,
+        'entry': entry_link(request),
     })
 
 
@@ -806,6 +889,25 @@ def _dark_schedule(game: Game, content, minutes: float | None) -> list[dict]:
     return rows
 
 
+def _dark_entries(game: Game, content, loan_of: dict[int, RadioLoan], now=None) -> list:
+    """Последние вызовы в темноту для панели мастера. К каждому добавлено: `players_list`,
+    `radio_holders` — участники с выданной рацией, которую закроет отметка возврата (выдана не позже
+    возврата или, пока возврат не отмечен, — уже выдана), `needs_return` — возврат ещё не отмечен,
+    `overdue` — не отмечен, а окно `schedule.dark_window` уже прошло."""
+    now = now or timezone.now()
+    window = timedelta(minutes=content.schedule.dark_window)
+    entries = list(game.dark_entries.prefetch_related('players')[:DARK_LIMIT])
+    for entry in entries:
+        entry.players_list = list(entry.players.all())
+        cutoff = entry.returned_at or now
+        entry.radio_holders = [p for p in entry.players_list
+                               if (loan := loan_of.get(p.pk)) is not None and loan.status == 'issued'
+                               and loan.issued_at <= cutoff]
+        entry.needs_return = entry.returned_at is None
+        entry.overdue = entry.needs_return and entry.created_at <= now - window
+    return entries
+
+
 @staff_member_required
 def master_game(request, game_id):
     game = get_object_or_404(Game, pk=game_id)
@@ -817,9 +919,14 @@ def master_game(request, game_id):
     ))
     content = get_content(game.content_name)
     debrief = services.debrief(game)
+    radio_loans = list(RadioLoan.objects.filter(player__game=game, status__in=RADIO_ACTIVE)
+                       .select_related('player', 'player__flight').order_by('requested_at', 'id'))
+    loan_of = {loan.player_id: loan for loan in radio_loans}
     for p in players:
         p.character_name = _character_name(content, p)
         p.debrief = debrief[p.pk]
+        p.radio_loan = loan_of.get(p.pk)
+        p.radio_status = services.radio_status(p.radio_loan)
         p.sync_cells = [
             {'key': key, 'title': engine.PARAM_TITLES[key], 'value': p.get_sync(key),
              'mode': services.param_mode(p, key, minutes)}
@@ -831,7 +938,10 @@ def master_game(request, game_id):
         'game': game,
         'players': players,
         'flights': flights,
-        'dark_entries': game.dark_entries.prefetch_related('players')[:DARK_LIMIT],
+        'radio_loans': radio_loans,
+        'radio_pending': [loan for loan in radio_loans if loan.status == 'pending'],
+        'radio_issued': [loan for loan in radio_loans if loan.status == 'issued'],
+        'dark_entries': _dark_entries(game, content, loan_of),
         'minutes': format_minutes(minutes),
         'offset_minutes': game.clock_offset_seconds // 60,
         'stage': stage,
@@ -843,10 +953,18 @@ def master_game(request, game_id):
     })
 
 
+RADIO_PLAYER_OPS = {
+    'radio_issue': services.issue_radio,
+    'radio_return': services.return_radio,
+    'radio_cancel': lambda game, player: services.cancel_radio_request(player, by_master=True),
+    'radio_grant': services.grant_radio_request,
+}
+
+
 @staff_member_required
 @require_POST
 def master_action(request, game_id):
-    """Одна точка входа для кнопок мастера: старт, часы, правки игрока."""
+    """Одна точка входа для кнопок мастера: старт, часы, темнота, физические рации, правки игрока."""
     game = get_object_or_404(Game, pk=game_id)
     op = request.POST.get('op', '')
     anchor = ''
@@ -868,9 +986,8 @@ def master_action(request, game_id):
         if not chosen:
             messages.error(request, 'Никто не отмечен.')
         else:
-            entry = services.issue_tokens(game, chosen)
-            messages.success(request, 'В темноту: ' + ', '.join(p.callsign for p in chosen)
-                             + f'. Выдано жетонов: {entry.tokens.count()}.')
+            services.issue_dark_entry(game, chosen)
+            messages.success(request, 'В темноту: ' + ', '.join(p.callsign for p in chosen) + '.')
     elif op == 'dark_group':
         try:
             no = int(request.POST.get('group', ''))
@@ -879,6 +996,20 @@ def master_action(request, game_id):
         flash(request, services.send_dark_group(game, no))
     elif op == 'fire_all':
         flash(request, services.grant_fire(game, None))
+    elif op == 'dark_return':
+        flash(request, services.return_dark_entry(game, request.POST.get('entry', '')))
+        anchor = '#dark'
+    elif op == 'radio_grant_all':
+        flash(request, services.grant_radio_request(game, None))
+        anchor = '#radio'
+    elif op == 'radio_return_all':
+        flash(request, services.return_all_radios(game))
+        anchor = '#radio'
+    elif op in RADIO_PLAYER_OPS:
+        raw = request.POST.get('player', '')
+        player = get_object_or_404(Player, pk=int(raw) if raw.isdigit() else 0, game=game)
+        flash(request, RADIO_PLAYER_OPS[op](game, player))
+        anchor = '#radio'
     else:
         raw = request.POST.get('player', '')
         player = get_object_or_404(Player, pk=int(raw) if raw.isdigit() else 0, game=game)
@@ -892,14 +1023,10 @@ def master_action(request, game_id):
             elif parts[0] == 'cards':
                 before = player.cards
                 player.cards = max(0, player.cards + int(parts[1]))
-                note = f'карты {before} → {player.cards}'
+                note = f'ошибочные допуски {before} → {player.cards}'
             elif parts[0] == 'gender' and parts[1] in GENDERS:
                 player.gender = parts[1]
                 note = f'пол роли: {parts[1]}'
-            elif parts[0] == 'radio':
-                before = player.radio_level
-                player.radio_level = max(0, min(services.RADIO_MAX, player.radio_level + int(parts[1])))
-                note = f'рация {before} → {player.radio_level}'
             elif parts[0] == 'fire' and parts[1:] == ['grant']:
                 flash(request, services.grant_fire(game, player))
                 return redirect(reverse('ls:master_game', args=[game.pk]) + anchor)
@@ -913,27 +1040,14 @@ def master_action(request, game_id):
     return redirect(reverse('ls:master_game', args=[game.pk]) + anchor)
 
 
-TOKEN_STATE_LABELS = {
-    'waiting': 'ждёт',
-    'matched': 'совпал',
-    'burned': 'сгорел',
-    'expired': 'просрочен',
-}
-
-
 @staff_member_required
 def master_player(request, game_id, player_id):
     game = get_object_or_404(Game, pk=game_id)
     player = get_object_or_404(Player.objects.select_related('flight'), pk=player_id, game=game)
-    now = timezone.now()
     entries = {e.code: e for e in get_content(game.content_name).archive}
-    issued = [
-        {'token': t, 'state': TOKEN_STATE_LABELS[t.state(now)]}
-        for t in player.tokens_issued.select_related('used_by')
-    ]
     opens = [
         {'code': o.code, 'title': entries[o.code].title if o.code in entries else '?',
-         'via': o.get_via_display(), 'created_at': o.created_at}
+         'via': 'ошибочный допуск' if o.via == 'card' else o.get_via_display(), 'created_at': o.created_at}
         for o in player.archive_opens.all()
     ]
     return render(request, 'ls/master_player.html', {
@@ -942,12 +1056,47 @@ def master_player(request, game_id, player_id):
         'character_name': _character_name(get_content(game.content_name), player),
         'attempts': [{'a': a, 'text': engine.summary_text(a.summary or {})} for a in player.attempts.all()[:200]],
         'purchases': player.purchases.all(),
-        'tokens_issued': issued,
-        'tokens_used': player.tokens_used.select_related('issued_to'),
+        'radio_loans': player.radio_loans.order_by('-requested_at', '-id').select_related('returned_entry'),
+        **radio_context(player),
+        'dark_entries': player.dark_entries.order_by('-created_at', '-id').prefetch_related('players'),
         'archive_opens': opens,
         'fragments': player.fragments.all(),
+        'received': master_materials.received(game, player),
         'titles': engine.PARAM_TITLES,
         'master_events': game.finale_events.filter(player=player).order_by('-created_at', '-id')[:100],
+    })
+
+
+@staff_member_required
+@require_GET
+@never_cache
+def master_materials_view(request, game_id):
+    """Вводные персонажей и данные игроков сеанса: список ролей со ссылками. Только чтение."""
+    game = get_object_or_404(Game, pk=game_id)
+    return render(request, 'ls/master_materials.html', {
+        'game': game,
+        'minutes': format_minutes(game.game_minutes()),
+        'script_ref': master_materials.SCRIPT_REF,
+        'canon_ref': master_materials.CANON_REF,
+        **master_materials.roster(game),
+    })
+
+
+@staff_member_required
+@require_GET
+@never_cache
+def master_role(request, game_id, player_id):
+    """Полная вводная роли игрока сеанса — авторский материал целиком, с отметками уже выданного.
+    Только чтение: ничего не выдаёт и не отмечает просмотренным."""
+    game = get_object_or_404(Game, pk=game_id)
+    player = get_object_or_404(Player.objects.select_related('flight'), pk=player_id, game=game)
+    minutes = game.game_minutes()
+    return render(request, 'ls/master_role.html', {
+        'game': game,
+        'player': player,
+        'minutes': format_minutes(minutes),
+        'now_minute': minutes,
+        **master_materials.role_material(game, player),
     })
 
 
@@ -963,7 +1112,6 @@ def master_help(request):
         'stage_caps': engine.STAGE_CAPS,
         'sense_opens_at': engine.SENSE_OPENS_AT,
         'evade_sync': engine.EVADE_SYNC,
-        'ttl_minutes': int(TOKEN_TTL.total_seconds() // 60),
     })
 
 
@@ -982,20 +1130,24 @@ def master_finale(request, game_id):
             outcome = services.finale_transition(game, expect, op)
         elif op == 'grant_evade':
             outcome = services.grant_evade(game, target)
-        elif op == 'grant_channel':
-            outcome = services.grant_channel(game, target)
+        elif op == 'radio_grant' and target is not None:
+            outcome = services.grant_radio_request(game, target)
+        elif op == 'radio_grant_all':
+            outcome = services.grant_radio_request(game, None)
         else:
             outcome = services.Outcome(services.LEVEL_BAD, 'Непонятная команда.')
         flash(request, outcome)
         return redirect('ls:master_finale', game_id=game.pk)
     fin = services.finale_of(game)
     claims = {c.player_id: c for c in FinaleClaim.objects.filter(player__game=game).select_related('target')}
+    loans = {loan.player_id: loan for loan in RadioLoan.objects.filter(player__game=game, status__in=RADIO_ACTIVE)}
     rows = []
     for p in game.players.select_related('flight'):
         c = claims.get(p.pk)
         rows.append({'player': p, 'claim': services.claim_text(c), 'c': c,
                      'evade': services.evade_ok(p), 'granted': p.evade_granted,
-                     'move': p.sync_move, 'energy': p.sync_energy})
+                     'move': p.sync_move, 'energy': p.sync_energy,
+                     'radio_loan': loans.get(p.pk), 'radio_status': services.radio_status(loans.get(p.pk))})
     result = fin.result or {}
     names = result.get('callsigns', {})
     detail = []

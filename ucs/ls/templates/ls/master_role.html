@@ -1,0 +1,77 @@
+{% extends "ls/master_base.html" %}
+{% comment %}
+Полная вводная роли игрока сеанса (staff, только чтение). Контекст master_role: game, player, minutes,
+now_minute, character, name, names, source_gender, source_label, memory (type, title, minute, text,
+delivery), extras (id, minute, text, receivers), dossier (part, title, minute, text, readers), canon_only, canon_ref.
+{% endcomment %}
+{% block title %}Мастер · вводная {{ player.callsign }}{% endblock %}
+{% block style %}
+  .mm-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .mm-warn { border-color: var(--warn); }
+  .mm-note { font-size: 13px; margin: 0; }
+  .mm-item { border-top: 1px solid var(--line); padding: 10px 0; }
+  .mm-item:first-of-type { border-top: 0; padding-top: 0; }
+  .mm-item h3 { font-size: 15px; margin: 0 0 4px; }
+  .mm-meta { font-size: 13px; margin: 0 0 6px; }
+  .mm-text { margin: 0; overflow-wrap: anywhere; }
+{% endblock %}
+{% block content %}
+<p><a href="{% url 'ls:master_materials' game.pk %}">&larr; Вводные и данные игроков</a> · <a href="{% url 'ls:master_game' game.pk %}">{{ game.title }}</a></p>
+<h2>Вводная: {{ player.callsign }} <span class="dim">· {{ name }} ({{ player.get_gender_display }}) · {{ player.flight.name }}</span></h2>
+<div class="mm-head" style="margin-bottom:12px">
+  <a class="btn primary" href="{% url 'ls:master_player' game.pk player.pk %}">Данные игрока: что уже получено</a>
+  <span class="dim mono">игровое время {{ minutes }}</span>
+</div>
+<div class="panel mm-warn">
+  <p class="mm-note"><strong>Полный авторский материал роли — не показывать игроку.</strong> Здесь всё, включая ещё не
+    выданное. Что игрок уже получил и просмотрел — в «Данных игрока». Тексты подставлены по текущему роду ролей
+    сеанса; выданные раньше тексты у игроков не перерисовываются.</p>
+</div>
+<div class="panel">
+  <p class="mm-note">Имя: м — {{ names.m }}; ж — {{ names.f }}. Исходный пол роли: {% if source_gender == 'f' %}ж{% else %}м{% endif %}.
+    Символ: {{ player.get_symbol_display }}. Метка буфера у других игроков: <span class="mono">{{ source_label|default:"—" }}</span>.</p>
+</div>
+
+<h2>Досье без позывного</h2>
+<div class="panel">
+  {% for d in dossier %}
+  <div class="mm-item" id="dossier-{{ d.part }}">
+    <h3>{{ d.title }} <span class="dim mono">· с {{ d.minute }}-й минуты</span></h3>
+    <p class="dim mm-meta">{% for p in d.readers %}{% if forloop.first %}Купили: {% endif %}<a href="{% url 'ls:master_player' game.pk p.player_id %}">{{ p.player.callsign }}</a> {{ p.created_at|date:"H:i" }}{% if not forloop.last %}, {% endif %}{% empty %}Никто не открывал.{% endfor %}</p>
+    <p class="mm-text">{{ d.text|linebreaksbr }}</p>
+  </div>
+  {% endfor %}
+</div>
+
+<h2>Шесть личных фрагментов</h2>
+<div class="panel">
+  {% for m in memory %}
+  <div class="mm-item" id="memory-{{ m.type }}">
+    <h3>{{ forloop.counter }}. {{ m.title }} <span class="dim mono">· с {{ m.minute }}-й минуты</span></h3>
+    <p class="mm-meta">{% if m.delivery %}<span class="tag open">у игрока с {{ m.delivery.created_at|date:"H:i:s" }}</span>
+      {% if m.delivery.seen_at %}<span class="dim">просмотрен в журнале {{ m.delivery.seen_at|date:"H:i:s" }}</span>{% else %}<span class="tag closed">не просмотрен</span>{% endif %}
+      {% elif m.minute == 0 or now_minute is not None and now_minute >= m.minute %}<span class="tag">по часам положен, на посту ещё нет</span>
+      {% else %}<span class="tag">ещё не выдан</span>{% endif %}</p>
+    <p class="mm-text">{{ m.text|linebreaksbr }}</p>
+  </div>
+  {% endfor %}
+</div>
+
+<h2>Три дополнительных обрывка — чужой буфер</h2>
+<div class="panel">
+  <p class="dim mm-note" style="margin-bottom:8px">Владельцу не выдаются: приходят другим игрокам помехой (после темноты, в перекрёстные помехи, за перехват).</p>
+  {% for x in extras %}
+  <div class="mm-item" id="extra-{{ x.id }}">
+    <h3>{{ x.id }} <span class="dim mono">· с {{ x.minute }}-й минуты</span></h3>
+    <p class="dim mm-meta">{% for d in x.receivers %}{% if forloop.first %}Получили: {% endif %}<a href="{% url 'ls:master_player' game.pk d.player_id %}">{{ d.player.callsign }}</a> {{ d.created_at|date:"H:i" }}{% if not forloop.last %}, {% endif %}{% empty %}Пока никому не пришёл.{% endfor %}</p>
+    <p class="mm-text">{{ x.text|linebreaksbr }}</p>
+  </div>
+  {% endfor %}
+</div>
+
+<h2>Граница полноты</h2>
+<div class="panel">
+  <p class="mm-note">В контенте сервера нет: {{ canon_only|join:", " }}. Эти части роли — только в каноне ({{ canon_ref }},
+    роль {{ player.callsign }}); здесь они не дублируются, чтобы не разойтись с каноном.</p>
+</div>
+{% endblock %}

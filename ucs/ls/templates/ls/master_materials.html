@@ -1,0 +1,55 @@
+{% extends "ls/master_base.html" %}
+{% comment %}
+Вводные персонажей и данные игроков сеанса (staff, только чтение). Контекст master_materials_view:
+game, minutes, rows (player, name, own_total; у player — own_count, foreign_count, unseen_count,
+dossier_count, archive_count), missing, total, script_ref, canon_ref.
+{% endcomment %}
+{% block title %}Мастер · вводные и данные игроков{% endblock %}
+{% block style %}
+  .mm-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mm-note { font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+  .mm-guide { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+{% endblock %}
+{% block content %}
+<p><a href="{% url 'ls:master_game' game.pk %}">&larr; {{ game.title }}</a></p>
+<h2>Вводные персонажей и данные игроков <span class="dim">· {{ game.title }} · {{ minutes }}</span></h2>
+<div class="panel">
+  <p class="mm-note"><strong>Только для мастера.</strong> «Вводная» — полный авторский материал роли из контента сервера,
+    включая то, что игроку ещё не выдано. «Данные игрока» — только то, что уже пришло на его пост, с отметкой
+    просмотра. Открытие этих страниц ничего не выдаёт и не отмечает прочитанным.</p>
+</div>
+<div class="panel table-wrap" id="roles">
+<table>
+  <tr><th>Позывной</th><th>Имя</th><th>Пол</th><th>Звено</th><th>Свои</th><th>Чужие</th><th>Не просм.</th><th>Досье</th><th>Архив</th><th>Материалы</th></tr>
+  {% for r in rows %}{% with p=r.player %}
+  <tr id="r{{ p.pk }}">
+    <td>{{ p.callsign }}</td>
+    <td>{{ r.name }}</td>
+    <td>{{ p.get_gender_display }}</td>
+    <td>{{ p.flight.name }}</td>
+    <td class="mono">{{ p.own_count }}/{{ r.own_total }}</td>
+    <td class="mono">{{ p.foreign_count }}</td>
+    <td class="mono">{{ p.unseen_count }}</td>
+    <td class="mono">{{ p.dossier_count }}</td>
+    <td class="mono">{{ p.archive_count }}</td>
+    <td><span class="mm-links">
+      <a class="btn small" href="{% url 'ls:master_role' game.pk p.pk %}">Вводная</a>
+      <a class="btn small" href="{% url 'ls:master_player' game.pk p.pk %}">Данные игрока</a>
+    </span></td>
+  </tr>
+  {% endwith %}{% empty %}
+  <tr><td colspan="10" class="dim">В сеансе нет игроков.</td></tr>
+  {% endfor %}
+</table>
+</div>
+<p class="dim mm-note">Ролей в сеансе: {{ rows|length }} из {{ total }}.{% if missing %} Не созданы в этом сеансе (взяты не все звенья):
+  {% for c in missing %}{{ c.callsign }}{% if not forloop.last %}, {% endif %}{% endfor %}.{% endif %}
+  Свои фрагменты приходят на пост, когда игрок открывает пост или журнал; счётчики показывают уже выданное.</p>
+
+<h2>Ведение</h2>
+<div class="panel mm-guide">
+  <a class="btn" href="{% url 'ls:master_help' %}">Ведение и вводный воркшоп — краткая справка</a>
+  <p class="dim mm-note">Это техническая памятка по кнопкам и расписанию, а не литературный скрипт. Полный скрипт
+    воркшопа, ведения и финала — {{ script_ref }}; мастерская основа и связи ролей — {{ canon_ref }}. В веб они не перенесены.</p>
+</div>
+{% endblock %}

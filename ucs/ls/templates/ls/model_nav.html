@@ -47,7 +47,7 @@
 <div class="panel task-line">
   {% for b in beacon_lines %}Маяк {{ b.number }}: <b>{{ b.text }}</b><br>{% endfor %}
   {% if nav_cards and not short %}Маяки {% for c in nav_cards %}{{ c.number }}{% if not forloop.last %} и {% endif %}{% endfor %} — на карточках созвездий.<br>{% endif %}
-  {% if nav_cards and short %}Маяк — на карточке созвездия.<br>{% endif %}
+  {% if nav_cards and short %}{% if nav_cards|length > 1 %}Маяки {% for c in nav_cards %}{{ c.number }}{% if not forloop.last %} и {% endif %}{% endfor %} — на карточках созвездий.{% else %}Маяк — на карточке созвездия.{% endif %}<br>{% endif %}
   {{ task.exit_text }}
 </div>
 </div>

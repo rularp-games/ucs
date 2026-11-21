@@ -115,10 +115,7 @@
   .msgs li.payload { border-left-color: var(--accent); font-size: 17px; line-height: 1.6; padding: 16px 18px; white-space: pre-line; }
   .dark { border-color: var(--warn); }
   .dark h3 { font: 600 15px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--warn-ink); margin: 0 0 12px; }
-  .dark-tokens { display: flex; gap: 14px; flex-wrap: wrap; }
-  .dtoken { flex: 1 1 180px; text-align: center; padding: 14px 10px; background: #0c121b; border: 1px dashed var(--warn); border-radius: 4px; }
-  .dtoken .num { font: 600 44px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .18em; }
-  .dtoken svg { margin-top: 6px; }
+  .dark-call { font-size: 20px; line-height: 1.4; margin: 0 0 10px; }
   .protocol { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -143,9 +140,7 @@
     .panel { padding: 12px; margin-bottom: 12px; }
     .panel.auto { padding: 20px 12px; font-size: 18px; }
     .msgs li.payload { font-size: 16px; padding: 12px; }
-    .dark-tokens { gap: 10px; }
-    .dtoken { flex: 1 1 100%; padding: 12px 8px; }
-    .dtoken .num { font-size: clamp(34px, 12vw, 48px); letter-spacing: .12em; }
+    .dark-call { font-size: 18px; }
     .big-result { font-size: 24px; padding: 16px 0; }
     .row { gap: 10px; }
     th, td { padding: 6px; }
@@ -175,7 +170,7 @@
         <a href="{% url 'ls:codes' %}"{% if active == 'codes' %} class="on"{% endif %}>Коды</a>
         {% endif %}
         <a href="{% url 'ls:known' %}"{% if active == 'known' %} class="on"{% endif %}>Журнал</a>
-        {% if has_radio %}<a href="{% url 'ls:radio' %}"{% if active == 'radio' %} class="on"{% endif %}>Эфир</a>{% endif %}
+        {% if radio_status == 'pending' or radio_status == 'issued' %}<a href="{% url 'ls:radio' %}"{% if active == 'radio' %} class="on"{% endif %}>Рация</a>{% endif %}
         {% if help_url %}<a href="{{ help_url }}"{% if active == 'help' %} class="on"{% endif %}>Справка</a>{% endif %}
       {% else %}
         <a href="{% url 'ls:login' %}"{% if active == 'login' %} class="on"{% endif %}>Вход</a>
@@ -187,7 +182,7 @@
 {% block live %}{% if player %}{% url 'ls:live_state' as live_url %}{% if live_url %}
 <div id="live-bar" class="live-bar noprint" role="status" aria-live="polite" hidden
      data-url="{{ live_url }}" data-page="{{ active|default:'' }}" data-post="{% url 'ls:post' %}"
-     data-known="{% url 'ls:known' %}"></div>
+     data-known="{% url 'ls:known' %}"{% if radio_status == 'pending' or radio_status == 'issued' %} data-radio="{% url 'ls:radio' %}"{% endif %}></div>
 {% endif %}{% endif %}{% endblock %}
 <main class="{% block mainclass %}{% endblock %}">
   {% if messages %}
@@ -200,7 +195,7 @@
   <details>
     <summary>Выйти с поста…</summary>
     <div class="confirm-out">
-      <p class="dim" style="margin:0 0 8px">После выхода нужно снова ввести код сеанса и позывной. Всё сохранено на сервере.</p>
+      <p class="dim" style="margin:0 0 8px">После выхода нужно снова выбрать сеанс и позывной. Всё сохранено на сервере.</p>
       <form method="post" action="{% url 'ls:logout' %}">{% csrf_token %}<button class="danger">Выйти</button></form>
     </div>
   </details>
@@ -227,13 +222,19 @@
 {% block livescript %}{% if player %}
 <script>
 (function () {
-  // Опрос состояния поста. Ответ — только фаза финала, число непрочитанных и непрозрачные метки.
+  // Опрос состояния поста. Ответ — только фаза финала, число непрочитанных, вызов в темноту и непрозрачные метки.
   // Страницы с формами не перезагружаются: изменения показываются полосой сверху.
   var bar = document.getElementById('live-bar');
   if (!bar || !window.fetch) return;
   var d = bar.dataset, page = d.page, base = null, fails = 0, hiddenUnseen = 0;
-  var previousPaused = null, resumed = false;
-  var SEEN = 'ls-seen-tokens';
+  var previousPaused = null, resumed = false, radioSeen = null;
+  var SEEN = 'ls-seen-dark-call';
+  // Физическая рация: только статус выдачи (none / pending / issued) и номер выдачи, никаких сообщений.
+  var RADIO_TEXT = {
+    pending: 'Мастер открыл запрос рации. Поднимите руку и дождитесь выдачи.',
+    issued: 'Мастер выдал рацию.',
+    none: 'Рация закрыта: возвращена мастеру или запрос отменён.'
+  };
   function store(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* без хранилища */ } }
   function read(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
   function busy() {
@@ -275,17 +276,19 @@
     if (previousPaused === true && !s.paused) resumed = true;
     if (s.paused) resumed = false;
     previousPaused = s.paused;
+    var radioNow = s.radio + ':' + s.radio_id;
     if (base === null) {
       base = s;
       hiddenUnseen = s.unseen;
+      radioSeen = radioNow;
     }
-    if (page === 'post' || page === 'codes') store(SEEN, s.tokens);
+    if (s.in_dark && (page === 'post' || page === 'codes')) store(SEEN, String(s.dark_id));
     var list = [];
     // Внеигровая пауза мастера и её снятие видны на любой странице, включая экран выбора.
-    if (s.paused) list.push(item('warn', 'Пауза сеанса: часы стоят, работы и траты ждут. Уже выданное можно читать.'));
+    if (s.paused) list.push(item('warn', 'Пауза сеанса: часы стоят, работы и операции с допусками ждут. Уже выданное можно читать.'));
     else if (resumed) list.push(item('', 'Сеанс продолжен.', null, 'Обновить'));
     if (page === 'post') {
-      var changed = s.post !== base.post || s.tokens !== base.tokens || s.phase !== base.phase ||
+      var changed = s.post !== base.post || s.dark_id !== base.dark_id || s.phase !== base.phase ||
         s.started !== base.started || s.paused !== base.paused || s.unseen > base.unseen;
       if (changed) {
         if (!busy()) { location.reload(); return; }
@@ -295,13 +298,26 @@
       }
     } else if (page !== 'finale') {
       if (s.phase !== base.phase) list.push(item('', 'Режим работы изменён.', d.post, 'К посту'));
-      if (s.has_tokens && s.tokens !== read(SEEN)) {
-        list.push(item('warn', 'Потеряно соединение со спутниками. Коды — на посту.', d.post, 'К посту'));
+      // Новый вызов в темноту: полоса держится, пока окно вызова не закрылось или пост не открыт.
+      if (s.in_dark && String(s.dark_id) !== read(SEEN)) {
+        list.push(item('warn', 'Потеряно соединение со спутниками. Вызван ваш позывной.', d.post, 'К посту'));
       }
       if (s.started !== base.started && s.started) list.push(item('', 'Сеанс начат.', d.post, 'К посту'));
       if (page !== 'known' && s.unseen > hiddenUnseen) {
         list.push(item('', 'Контрольная сумма не совпадает. Посторонние данные.', d.known + '#new', 'Журнал',
           function () { hiddenUnseen = s.unseen; apply(s); }));
+      }
+    }
+    // Выдача, возврат или отмена рации мастером: страница рации обновляется, если ничего не открыто,
+    // остальные страницы показывают полосу и не теряют ввод.
+    if (radioNow !== radioSeen && page !== 'post') {
+      if (page === 'radio') {
+        if (!busy()) { location.reload(); return; }
+        list.push(item('', 'Статус рации изменился.', null, 'Обновить'));
+      } else {
+        var open = s.radio === 'pending' || s.radio === 'issued';
+        list.push(item(open ? 'warn' : '', RADIO_TEXT[s.radio] || RADIO_TEXT.none, open ? (d.radio || d.post) : null,
+          open ? (d.radio ? 'Рация' : 'К посту') : '', function () { radioSeen = radioNow; apply(s); }));
       }
     }
     render(list);

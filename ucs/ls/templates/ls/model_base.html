@@ -1,5 +1,5 @@
 {% extends "ls/base.html" %}
-{% block title %}{{ param_title }} · {{ model_title }}{% endblock %}
+{% block title %}{{ param_title }} · {{ model_title }}{% if practice %} · дополнительно{% endif %}{% endblock %}
 {% block content %}
 <div class="model-head">
   <h2 class="grow" style="margin:0">{{ param_title }} · {{ model_title }}</h2>
@@ -9,8 +9,14 @@
 <div class="bar {{ mode }}" style="margin:8px 0 14px"><i style="width:{{ value }}%"></i></div>
 {% if auto %}
   <div class="panel auto mono">Автоматика<div class="dim" style="font-size:14px;margin-top:8px">Действий не требуется.</div></div>
+  <p class="practice-offer" id="practice-offer"><a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка</a> <span class="dim">по желанию: не нужна для допуска и участия, автоматика сохраняется.</span></p>
 {% else %}
-  {% if capped %}<p class="cap-note mono">Предел калибровки на этом этапе: процент сейчас не растёт. Задачу можно пройти для тренировки или выбрать другую работу.</p>{% endif %}
+  {% if practice %}
+  <div class="practice-note" id="practice-note"><strong class="mono">Дополнительная калибровка.</strong> {{ practice_intro }}</div>
+  {% endif %}
+  {% if capped %}<p class="cap-note mono">Предел калибровки на этом этапе: процент сейчас не растёт. Задачу можно пройти для тренировки или выбрать другую работу.</p>
+  <p class="practice-offer" id="practice-offer"><a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка</a> <span class="dim">по желанию: задачи с новым правилом, без процентов и последствий.</span></p>{% endif %}
+  {% if task.extra %}<p class="extra-note" id="extra-note"><strong class="mono">Повышенная ступень.</strong> {{ task.extra_text }}</p>{% endif %}
   {% if short %}<p class="tag" style="display:inline-block">сокращённый вариант</p>{% endif %}
   {% if instruction %}
   <details class="panel instr" id="instr" data-param="{{ param }}" open>
@@ -19,6 +25,17 @@
   </details>
   {% endif %}
   {% block task %}{% endblock %}
+  {% if practice %}
+  <div class="practice-leave noprint keep-off" id="practice-leave">
+    <form method="post" action="{% url 'ls:practice' param %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="skip">
+      <button>Другая задача</button>
+    </form>
+    <a class="btn" href="{% url 'ls:post' %}">Завершить и вернуться к посту</a>
+    <p class="dim">Без отказа и без последствий: проценты и допуски не меняются.</p>
+  </div>
+  {% else %}
   <details class="refuse-box noprint keep-off">
     <summary class="refuse-open">Отказаться от задачи…</summary>
     <div class="refuse-body">
@@ -30,11 +47,25 @@
       </form>
     </div>
   </details>
+  {% endif %}
 {% endif %}
 {% endblock %}
 {% block style %}
   .model-head { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
   .cap-note { border-left: 4px solid #b39a58; background: var(--panel); padding: 8px 12px; margin: 0 0 12px; font-size: 14px; color: #e5cf8f; }
+  .extra-note { border-left: 4px solid var(--accent); background: var(--panel); padding: 8px 12px; margin: 0 0 12px; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+  .extra-note strong { color: var(--accent); }
+  .practice-note { border-left: 4px solid var(--ok); background: var(--panel); padding: 8px 12px; margin: 0 0 12px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+  .practice-note strong { color: var(--ok); }
+  .practice-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; font-size: 14px; }
+  .practice-offer span { flex: 1 1 200px; }
+  .practice-leave { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  .practice-leave form { margin: 0; }
+  .practice-leave p { flex: 1 1 100%; margin: 0; font-size: 14px; }
+  @media (max-width: 600px) { .extra-note { font-size: 14px; padding: 8px 10px; } }
+  @media (max-width: 600px) {
+    .practice-leave form, .practice-leave form button, .practice-leave .btn { flex: 1 1 100%; width: 100%; }
+  }
   .instr summary { display: flex; flex-wrap: wrap; align-items: center; min-height: var(--touch); cursor: pointer; list-style: none; }
   .instr summary::-webkit-details-marker { display: none; }
   .instr summary::after { content: '−'; margin-left: auto; font: 600 20px ui-monospace, monospace; color: var(--dim); }
@@ -63,6 +94,20 @@
     if (sessionStorage.getItem(key)) d.open = false;
     sessionStorage.setItem(key, '1');
   } catch (e) { /* без хранилища инструкция остаётся раскрытой */ }
+})();
+</script>
+{% endif %}
+{% if practice %}
+<script>
+(function () {
+  // Номер задачи дополнительной работы уходит с ответом: сервер сверяет его с выданной задачей,
+  // а обычная модель отвергает отправку с этим полем.
+  var forms = document.querySelectorAll('main form[method="post"]');
+  for (var i = 0; i < forms.length; i++) {
+    var input = document.createElement('input');
+    input.type = 'hidden'; input.name = 'practice'; input.value = '{{ practice_id|escapejs }}';
+    forms[i].appendChild(input);
+  }
 })();
 </script>
 {% endif %}

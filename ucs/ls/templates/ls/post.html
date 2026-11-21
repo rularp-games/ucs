@@ -2,7 +2,7 @@
 {% load ls_extras ls_ux %}
 {% block title %}Пост · {{ player.callsign }}{% endblock %}
 {% block content %}
-{% include 'ls/_dark_tokens.html' %}
+{% include 'ls/_dark_call.html' %}
 {% ux_works params player as works %}
 {% if unseen %}
 <p class="leak mono"><span>{{ leak_message }}</span> <a class="btn small" href="{% url 'ls:known' %}#new">Журнал</a></p>
@@ -64,21 +64,35 @@
   {% endif %}
 </div>
 
+{% load ls_practice %}{% practice_offers player as practice_rows %}
+{% if practice_rows %}
+<details class="panel practice" id="practice"{% if not works.next %} open{% endif %}>
+  <summary><span class="mono">Дополнительная работа</span><span class="dim"> · по желанию</span></summary>
+  <p>Основной этап по этим работам выполнен. Можно продолжить калибровку задачами с новым правилом — это не нужно
+    для допуска и дальнейшего участия. Проценты, автоматика и допуски не меняются; бросить можно в любой момент.</p>
+  <div class="practice-links">
+    {% for p in practice_rows %}<a class="btn" href="{% url 'ls:practice' p.key %}">{{ p.title }}<span class="dim"> · {% if p.auto %}автоматика{% else %}предел этапа{% endif %}</span></a>{% endfor %}
+  </div>
+</details>
+{% endif %}
+
 {% if tech_note %}
-<div class="panel protocol">Ручное окно временное. При восстановлении вернётся назначенный курс. Внешний канал закрыт.
-  Копирование и перенос сознания недоступны. Пуск требует личного подтверждения. До разрешения его можно
-  отозвать. Подтверждённые команды разрешаются одним залпом. Отсутствие команды не означает пуск.</div>
+<div class="panel protocol">Режим ручного управления временный. При восстановлении связи вернётся назначенный курс. Внешний канал закрыт.
+  Копирование и перенос сознания недоступны. Пуск требует личного подтверждения. До исполнения подтверждение можно
+  отозвать. Все подтверждённые команды выполняются одновременно. Отсутствие команды не означает пуск.</div>
 {% endif %}
 
 <div class="panel res">
   <div class="res-line">
-    <span>Карты сопротивления: <strong class="mono">{{ player.cards }}</strong></span>
-    {% if player.radio_level >= 2 %}<span class="tag open">рация и на посту</span>
-    {% elif player.radio_level == 1 %}<span class="tag open">эфир</span>{% endif %}
+    <span>Ошибочные допуски · Не сброшено: <strong class="mono">{{ player.cards }}</strong></span>
+    {% if radio_status == 'issued' %}<span class="tag open">рация у вас</span>
+    {% elif radio_status == 'pending' %}<span class="tag">рация: ждите мастера</span>{% endif %}
   </div>
+  {% if radio_status == 'pending' %}<p class="radio-wait">Поднимите руку. Дождитесь, пока мастер выдаст рацию.</p>{% endif %}
   <div class="res-links">
     <a class="btn" href="{% url 'ls:codes' %}">Ввести код</a>
-    <a class="btn" href="{% url 'ls:cards' %}">Карты</a>
+    <a class="btn" href="{% url 'ls:cards' %}">Сбои доступа</a>
+    {% if radio_status == 'pending' or radio_status == 'issued' %}<a class="btn" href="{% url 'ls:radio' %}">Рация</a>{% endif %}
   </div>
   <p class="mono dim evade-line">Манёвр «Уклонение»: условие — Движение и Питание от {{ evade_sync }}%. Допуск: {% if evade %}есть{% else %}нет{% endif %}.</p>
 </div>
@@ -109,8 +123,13 @@
   .work.off { pointer-events: none; opacity: .5; }
   .work.off .w-name::after { content: ''; }
   .closed-line { margin: 6px 4px 4px; font-size: 14px; }
+  .practice summary { display: flex; flex-wrap: wrap; align-items: center; min-height: var(--touch); cursor: pointer; }
+  .practice p { margin: 6px 0 10px; font-size: 14px; }
+  .practice-links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .practice-links .btn { flex: 1 1 140px; justify-content: flex-start; }
   .res { display: grid; gap: 10px; }
   .res-line { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
   .res-links { display: flex; flex-wrap: wrap; gap: 8px; }
   .evade-line { margin: 0; font-size: 13px; }
+  .radio-wait { margin: 0; color: #e5cf8f; font-weight: 600; }
 {% endblock %}

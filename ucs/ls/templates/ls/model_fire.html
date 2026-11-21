@@ -70,6 +70,7 @@
       <div class="meta">
         {% if not t.unsigned %}<span><span class="dim">код</span>{{ t.code_text }}</span>{% endif %}
         <span><svg class="vec" viewBox="-20 -20 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate({{ t.vector }})"><path d="M0 14V-14M-6 -8L0 -14L6 -8"/></g></svg>{{ t.vector }}°</span>
+        {% if t.range %}<span class="range"><span class="dim">дальн.</span>{{ t.range }} км</span>{% endif %}
       </div>
     </label>
     {% endfor %}
@@ -81,6 +82,7 @@
   </div>
   <div class="reasons" style="margin-top:10px">
     {% for r in reasons %}<button name="answer" value="reject:{{ r.key }}">Отклонить: {{ r.title }}</button>{% endfor %}
+    {% if task.criteria.range %}<button name="answer" value="reject:range">Отклонить: дальность</button>{% endif %}
   </div>
   {% else %}
   <p class="row" style="margin-top:14px">

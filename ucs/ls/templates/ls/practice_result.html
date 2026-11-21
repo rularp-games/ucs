@@ -1,0 +1,47 @@
+{% extends "ls/base.html" %}
+{% block title %}Итог · {{ param_title }} · дополнительно{% endblock %}
+{% block content %}
+<h2>{{ param_title }} · дополнительная калибровка</h2>
+{% if kind == 'done' %}<div class="big-result practice-done" id="practice-kind">Условие выполнено</div>
+{% elif kind == 'miss' %}<div class="big-result practice-miss" id="practice-kind">Ответ не совпал с условием</div>
+{% else %}<div class="big-result practice-miss" id="practice-kind">Ответ не распознан</div>{% endif %}
+{% if note %}<div class="panel mono note-line">{{ note|linebreaksbr }}</div>
+{% elif kind == 'miss' %}<div class="panel note-line">Сверьте ответ с новым правилом задачи — оно написано над полем.</div>
+{% elif kind == 'empty' %}<div class="panel note-line">Отправка пустая или повреждённая: ответ не проверялся.</div>{% endif %}
+<div class="panel" id="practice-state">
+  <div class="row"><span class="grow">Синхронизация</span><span class="mono">{{ value }}%</span></div>
+  <div class="bar {{ mode }}" style="margin-top:8px"><i style="width:{{ value }}%"></i></div>
+  <p class="mono dim" style="margin-bottom:0">Дополнительная калибровка не меняет проценты, {% if mode == 'auto' %}автоматику, {% endif %}допуски и журнал.</p>
+</div>
+{% if stopped %}
+<div class="panel flow" id="flow"><p class="mono">{{ stopped }}</p></div>
+<p class="row"><a class="btn primary" href="{% url 'ls:post' %}">К посту</a></p>
+{% else %}
+{% if normal_next %}
+<div class="panel flow" id="flow">
+  <p class="mono flow-why">Основная работа доступна:</p>
+  <a class="btn primary go" id="next" href="{% url 'ls:model' normal_next.key %}">
+    <span>Следующая задача</span>
+    <span class="go-sub">{{ normal_next.title }} · {{ normal_next.model }} · {{ normal_next.value }}%</span>
+  </a>
+</div>
+{% endif %}
+<p class="row">
+  {% if again %}<a class="btn{% if not normal_next %} primary{% endif %}" id="practice-again" href="{% url 'ls:practice' param %}">Ещё задача</a>{% endif %}
+  <a class="btn{% if not again and not normal_next %} primary{% endif %}" href="{% url 'ls:post' %}">К посту</a>
+</p>
+{% endif %}
+{% endblock %}
+{% block style %}
+  .note-line { border-color: var(--line); color: var(--ink); }
+  .practice-done { color: var(--ok); }
+  .practice-miss { color: var(--ink); }
+  .big-result { overflow-wrap: anywhere; }
+  .flow p { margin: 0 0 8px; }
+  .flow-why { margin: 0 0 10px; }
+  .btn.go { width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+  .go-sub { font-size: 13px; color: #b9d3e8; }
+  @media (max-width: 600px) {
+    p.row > .btn { flex: 1 1 100%; }
+  }
+{% endblock %}

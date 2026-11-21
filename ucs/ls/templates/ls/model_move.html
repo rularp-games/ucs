@@ -7,6 +7,10 @@
   .rig .plank.glitch { animation: flicker .18s steps(2) infinite; }
   @keyframes flicker { 0% { opacity: 1; } 100% { opacity: .45; } }
   .rig .mark { stroke: var(--warn); stroke-width: 3; }
+  .rig .mark.fading { animation: blink .25s steps(2) infinite; }
+  .rig .mark.lost { visibility: hidden; }
+  .rig .lost-lbl { fill: #e0a3a1; font: 600 18px ui-monospace, monospace; visibility: hidden; }
+  .rig .lost-lbl.on { visibility: visible; }
   .rig .ball { fill: #dbe7f3; }
   .rig .warn { fill: #e5cf8f; opacity: 0; }
   .rig .warn.on { animation: blink .25s steps(2) infinite; }
@@ -42,6 +46,7 @@
   </g>
   <polygon points="300,140 285,170 315,170" fill="#2a3a52"/>
   <text id="count" x="300" y="80" text-anchor="middle" class="count"></text>
+  {% if task.physics.blind %}<text id="lost" x="300" y="40" text-anchor="middle" class="lost-lbl">ведущий потерян — держите строй</text>{% endif %}
 </svg>
 <div class="pad noprint">
   <button type="button" id="left" aria-label="Влево">&larr;</button>
@@ -69,6 +74,7 @@
   var plank = document.getElementById('plank');
   var markL = document.getElementById('mark-l'), markR = document.getElementById('mark-r');
   var warnL = document.getElementById('warn-l'), warnR = document.getElementById('warn-r');
+  var lostEl = document.getElementById('lost');
   var timerEl = document.getElementById('timer');
   var stateEl = document.getElementById('state');
   var startBtn = document.getElementById('start');
@@ -115,6 +121,14 @@
     ball.setAttribute('cx', 300 + sim.x * HALF_PX);
     var g = p.glitch;
     plank.classList.toggle('glitch', !!(running && g && sim.n >= g.start && sim.n < g.start + g.steps));
+    var b = p.blind;
+    if (b) {
+      // Повышенная ступень: метки мигают секунду и пропадают; окно и проверка на сервере те же.
+      var lost = running && sim.n >= b.start && sim.n < b.start + b.steps;
+      var fading = running && sim.n >= b.start - p.fps && sim.n < b.start;
+      [markL, markR].forEach(function (m) { m.classList.toggle('lost', lost); m.classList.toggle('fading', fading); });
+      lostEl.classList.toggle('on', lost);
+    }
     var dir = running ? warnAt(sim.n) : 0;
     warnL.classList.toggle('on', dir < 0);
     warnR.classList.toggle('on', dir > 0);
