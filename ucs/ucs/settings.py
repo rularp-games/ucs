@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     'server',
     'sim',
     'ls',
+    'rg',
 ]
 
 MIDDLEWARE = [

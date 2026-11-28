@@ -1,0 +1,111 @@
+{# Научные вкладки планшета станции. Подключается из post.html только для станций. #}
+<main class="sci" id="view-reports" hidden>
+  <div class="pane">
+    <div class="col">
+      <div class="win" id="win"><span id="win-text">Окно связи</span><b class="mono" id="win-left"></b></div>
+      <p class="summary" id="rep-summary"></p>
+      <p class="step-title" id="rep-title"></p>
+      <div class="tiles" id="rep-kinds"></div>
+      <div id="rep-code-box"><div class="codebox mono" id="rep-code"></div><div class="keys" id="rep-code-keys"></div></div>
+      <div class="tiles" id="rep-concl"></div>
+      <div id="rep-value-box"><div class="codebox mono" id="rep-value"></div><div class="keys" id="rep-value-keys"></div></div>
+      <div class="tiles" id="rep-signers"></div>
+      <div class="row nav"><button id="rep-back">Назад</button><button class="primary" id="rep-next">Далее</button></div>
+    </div>
+    <div class="col">
+      <h3>Донесения станции</h3>
+      <ol class="list" id="rep-list"></ol>
+      <p class="dim hint" id="rep-empty">Донесений пока нет. Результат науки — образец, сектор планеты или объект Вуали — оформляется слева и уходит в ближайшее окно связи.</p>
+    </div>
+  </div>
+</main>
+
+<main class="sci" id="view-spectro" hidden>
+  <div class="pane">
+    <div class="col">
+      <div id="sp-step-sample">
+        <p class="step-title">Номер образца — бирка на фольге</p>
+        <div class="codebox mono" id="sp-sample"></div>
+        <div class="keys" id="sp-sample-keys"></div>
+        <div class="row nav"><button class="primary" id="sp-next" disabled>Далее</button></div>
+      </div>
+      <div id="sp-step-count" hidden>
+        <p class="step-title">Образец №<b id="sp-sample-n"></b>: сколько капелек каждого цвета</p>
+        <div id="sp-counts"></div>
+        <p class="step-title">Форма образца</p>
+        <div class="tiles" id="sp-shapes"></div>
+        <div class="row nav"><button id="sp-back">Назад</button><button class="primary" id="sp-go" disabled>Анализ</button></div>
+      </div>
+    </div>
+    <div class="col">
+      <canvas id="sp-canvas" aria-label="Спектр"></canvas>
+      <div id="sp-result"><p class="dim">Вскройте образец в крагах, посчитайте капельки и введите подсчёт слева.</p></div>
+      <div class="row"><button id="sp-report" hidden>Оформить донесение</button></div>
+      <h3>Таблица расшифровки станции</h3>
+      <ul class="table" id="sp-table"></ul>
+      <ol class="list" id="sp-history"></ol>
+    </div>
+  </div>
+</main>
+
+<main class="sci" id="view-track" hidden>
+  <div class="pane">
+    <div class="col">
+      <p class="step-title">Сектор неба — из подписи фото</p>
+      <div class="codebox mono" id="tr-code"></div>
+      <div class="keys" id="tr-keys"></div>
+      <div class="row nav"><button class="primary" id="tr-go" disabled>Навести прибор</button></div>
+    </div>
+    <div class="col">
+      <div class="clock"><small>Бортовое время</small><b class="mono" id="tr-clock">—</b><small>с</small></div>
+      <ol class="list" id="tr-list"></ol>
+      <p class="dim hint" id="tr-hint"></p>
+    </div>
+  </div>
+</main>
+
+<main class="sci" id="view-joint" hidden>
+  <div class="pane">
+    <div class="col">
+      <div id="jt-idle">
+        <p class="step-title">Совместный сеанс с соседней станцией: что наблюдаем</p>
+        <div class="tiles" id="jt-targets"></div>
+        <div class="row nav"><button class="primary" id="jt-open" disabled>Предложить сеанс</button></div>
+      </div>
+      <div id="jt-wait" hidden>
+        <p class="big">Ждём ответа: <span id="jt-wait-partner"></span></p>
+        <p>Сеанс «<span id="jt-wait-title"></span>», осталось <b class="mono" id="jt-wait-left"></b></p>
+        <div class="row nav"><button id="jt-cancel">Отменить сеанс</button></div>
+      </div>
+      <div id="jt-invite" hidden>
+        <p class="big"><span id="jt-inv-partner"></span> предлагает совместный сеанс</p>
+        <p>«<span id="jt-inv-title"></span>», осталось <b class="mono" id="jt-inv-left"></b></p>
+        <div class="row nav"><button class="primary" id="jt-join">Присоединиться</button><button id="jt-decline">Отказаться</button></div>
+      </div>
+      <div id="jt-run" hidden>
+        <p class="step-title">Сеанс «<span id="jt-run-title"></span>». Наши фазы — продиктуйте соседям:</p>
+        <div class="phases mono" id="jt-mine"></div>
+        <p id="jt-they"></p>
+        <p>До конца сеанса <b class="mono" id="jt-left"></b></p>
+        <div class="row"><button class="danger" id="jt-abort">Прервать сеанс</button></div>
+      </div>
+      <div id="jt-final" hidden>
+        <p class="step-title" id="jt-final-title"></p>
+        <p class="result" id="jt-final-text"></p>
+        <div class="row nav"><button id="jt-report" hidden>Оформить донесение</button><button id="jt-new">Новый сеанс</button></div>
+      </div>
+      <p class="dim">Совместных результатов: <b id="jt-count">0</b></p>
+    </div>
+    <div class="col">
+      <div id="jt-entry" hidden>
+        <p class="step-title">Фазы соседей — введите со слов: <span id="jt-entry-partner"></span></p>
+        <div class="codebox mono" id="jt-entry-code"></div>
+        <div class="keys" id="jt-keys"></div>
+        <div class="row nav"><button class="primary" id="jt-check" disabled>Сверить</button></div>
+      </div>
+      <p id="jt-we"></p>
+      <p class="dim hint" id="jt-hint">Сеанс получается только вдвоём: каждая станция видит свои фазы и вводит фазы соседей. Идите к соседям или говорите по рации.</p>
+    </div>
+  </div>
+</main>
+{{ science|json_script:"science-config" }}

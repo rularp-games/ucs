@@ -1,0 +1,785 @@
+{% extends 'rg/base.html' %}
+{% load static %}
+{% block title %}Пульт: {{ game.title }}{% endblock %}
+{% block style %}
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+         background: var(--panel); flex-wrap: wrap; position: sticky; top: 0; z-index: 5; }
+  .bar h1 { font-size: 18px; margin: 0 auto 0 0; }
+  .wrap { display: grid; grid-template-columns: minmax(300px, 520px) 1fr; gap: 12px; padding: 12px; align-items: start; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+  h2 { font-size: 16px; margin: 0 0 8px; color: var(--accent); letter-spacing: .03em; }
+  section.panel { margin-bottom: 12px; }
+  .radar-box { aspect-ratio: 1 / 1; width: 100%; }
+  .radar-box canvas { width: 100%; height: 100%; display: block; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--dim); font-weight: 500; }
+  tr.sel td { background: #13302a; }
+  tr[data-id] { cursor: pointer; }
+  .pad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+  .act { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+  .act h3 { font-size: 15px; margin: 0 0 6px; }
+  .step { margin: 0 0 10px; }
+  .step p { margin: 0 0 4px; font-size: 14px; }
+  .step .min { color: var(--dim); font-size: 12px; margin-left: 4px; }
+  .sounds td:first-child { width: 45%; }
+  .ch-now { font-size: 14px; }
+  .events { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 280px; overflow-y: auto; }
+  .events li { padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .events .t { color: var(--dim); margin-right: 6px; }
+  .events li.launch, .events li.destroy { color: var(--warn-ink); }
+  .events li.report { color: var(--amber); }
+  .events li.session, .events li.science { color: #b9a6ff; }
+  .reports td { vertical-align: top; }
+  .reports select { min-height: 40px; padding: 4px 6px; max-width: 220px; }
+  .reports tr.queued td { opacity: .65; }
+  .v-ok { color: var(--accent); } .v-partial { color: var(--amber); } .v-wrong { color: var(--warn-ink); } .v-unknown { color: var(--dim); }
+  .sci-sub { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+  .sci-sub h3 { font-size: 15px; margin: 0 0 6px; }
+  .win-now { font-size: 14px; }
+  .alert-box { background: #3a1712; border: 1px solid var(--warn); color: #ffe9e6; border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+  .console-card { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .console-card input { width: 120px; min-height: 40px; }
+  .events li.cup { color: #f2e6c4; }
+  .events li.strike { color: #fff; background: #4a1712; font-weight: 700; }
+  .alert-box.strike { background: #6a120c; border-width: 2px; font-size: 18px; font-weight: 700; cursor: pointer; }
+  .cup-form { display: grid; gap: 6px; margin-bottom: 8px; }
+  .cup-form textarea { min-height: 72px; padding: 8px 12px; font: inherit; background: var(--panel); color: var(--ink);
+                       border: 1px solid var(--line-strong); border-radius: 10px; resize: vertical; }
+  .cup-form select, .cup-form input { min-height: 44px; }
+  .cup-form label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+  .tpl { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: start; padding: 4px 0;
+         border-bottom: 1px solid var(--line); font-size: 13px; }
+  .tpl .btns { display: flex; gap: 4px; flex-wrap: wrap; }
+  .tpl .txt { color: var(--dim); }
+  .tpl .sent { color: var(--accent); font-weight: 700; margin-left: 4px; }
+  .cup-sent { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 320px; overflow-y: auto; }
+  .cup-sent li { padding: 4px 0; border-bottom: 1px solid var(--line); display: grid; gap: 2px; }
+  .cup-sent li.lost { color: var(--warn-ink); }
+  .cup-sent .ans { color: var(--amber); }
+  .link-down { color: var(--warn-ink); border-color: var(--warn); }
+  button.armed { background: #4a3812; border-color: var(--amber); }
+  .fuel-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+  .fuel-row .fbar { flex: 1 1 120px; height: 12px; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  .fuel-row .fbar i { display: block; height: 100%; background: var(--radar); }
+  .fuel-row.low .fbar i { background: var(--amber); } .fuel-row.empty .fbar i { background: var(--warn); }
+  .fuel-row input { width: 80px; min-height: 40px; }
+  .events li.fuel, .events li.meteor { color: #9fd7ff; }
+  .papers { display: grid; gap: 8px; }
+  .paper { border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; background: #10140f; font-size: 13px; display: grid; gap: 3px; }
+  .paper .p-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; color: #f2e6c4; }
+  .paper .grif { color: var(--amber); font-size: 11px; text-transform: uppercase; }
+  .paper table { font-size: 13px; } .paper td, .paper th { padding: 2px 4px; }
+  .paper .dim { font-size: 12px; }
+  .sp-edit input[type=text] { min-height: 36px; width: 100%; }
+  .sp-edit select { min-height: 36px; }
+  .sp-edit td { vertical-align: middle; }
+  .toast { position: fixed; right: 14px; bottom: 14px; background: #3a1712; border: 1px solid var(--warn); color: #ffe9e6;
+           padding: 10px 16px; border-radius: 10px; z-index: 30; max-width: 80vw; }
+{% endblock %}
+{% block body %}
+<header class="bar">
+  <h1>{{ game.title }}</h1>
+  <span class="badge" id="b-radar">радар</span>
+  <span class="badge" id="b-assembled">не собрана</span>
+  <span class="badge mono" id="b-tick">шаг 0</span>
+  <span class="badge" id="b-link">связь есть</span>
+  <span class="badge" id="b-strike">наземная цель выкл.</span>
+  <span class="badge" id="b-meteors" hidden>метеоры: маневровые двигатели</span>
+  <a class="btn small" href="{% url 'rg:master_index' %}">сеансы</a>
+  <a class="btn small" href="{% url 'rg:login' %}" target="_blank">пост</a>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="alert-box" id="alert" hidden></div>
+    <section class="panel">
+      <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+        <h2 style="margin: 0;">Радар (центр — узел)</h2>
+        <div class="row">
+          <button class="small" data-range="400">400</button>
+          <button class="small" data-range="700">700</button>
+          <button class="small" data-range="1000">1000</button>
+          <button class="small" data-range="1500">1500</button>
+        </div>
+      </div>
+      <div class="radar-box"><canvas id="radar"></canvas></div>
+      <div class="row" style="margin-top: 8px;">
+        <button class="primary" data-op="radar:run">Радар: ход</button>
+        <button data-op="radar:pause">Пауза</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Объекты</h2>
+      <table>
+        <thead><tr><th>Объект</th><th>X, Y</th><th>Курс</th><th>Ск.</th><th></th></tr></thead>
+        <tbody id="objects"></tbody>
+      </table>
+      <div id="steer" hidden>
+        <p style="margin: 8px 0 0;">Управление: <b id="steer-name"></b></p>
+        <div class="pad">
+          <button data-steer="left" data-n="10">◀ 10°</button>
+          <button data-steer="left" data-n="1">◀ 1°</button>
+          <button data-steer="right" data-n="1">1° ▶</button>
+          <button data-steer="right" data-n="10">10° ▶</button>
+          <button data-steer="thrust" data-n="1">▲ +1</button>
+          <button data-steer="reverse" data-n="1">▼ −1</button>
+          <button data-steer="stop" data-n="1">Стоп</button>
+          <button class="danger" data-steer="remove" data-n="1">Убрать</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Сцены</h2>
+      <div class="row">
+        {% for key, label in scenes.items %}<button data-op="scene:{{ key }}">{{ label }}</button>{% endfor %}
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+        <h2 style="margin: 0;">Метеоры и топливо</h2>
+        <span class="badge" id="meteor-state">метеоров нет</span>
+      </div>
+      <div class="row">
+        <button class="primary" data-op="scene:meteors">Метеоры</button>
+        <button data-op="scene:meteors_clear">Убрать метеоры</button>
+      </div>
+      <p class="dim" style="margin: 6px 0; font-size: 13px;">Пока поток в обзоре станций (радар идёт), на всех постах по кругу «{{ content.alarm.title }}», станции тратят топливо на уклонение. Поток ушёл — звук стихает сам.</p>
+      {% for sid, stitle in stations %}
+      <div class="fuel-row" id="fuel-{{ sid }}"><b style="min-width: 90px;">{{ stitle }}</b>
+        <span class="fbar"><i></i></span><b class="mono" data-fuel-text>—</b>
+        <button class="small" data-fuel="{{ sid }}" data-value="-10">−10</button>
+        <button class="small" data-fuel="{{ sid }}" data-value="+10">+10</button>
+        <input class="mono" id="fuel-in-{{ sid }}" inputmode="decimal" placeholder="%">
+        <button class="small" data-fuel-set="{{ sid }}">Поставить</button>
+      </div>
+      {% endfor %}
+      <div class="row" style="margin-top: 6px;"><button class="danger" data-op="fuel:burn">Аварийный расход: −{{ content.fuel.burn|floatformat:"0" }}%</button></div>
+      <p class="dim" style="margin: 6px 0 0; font-size: 13px;">Тяга и повороты с поста тратят топливо станции, с которой управляют; при нуле станция дрейфует. Гибель «Гекаты» — −{{ content.fuel.hekata|floatformat:"0" }}% сама.</p>
+    </section>
+  </div>
+
+  <div>
+    <section class="panel" id="cup-panel">
+      <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+        <h2 style="margin: 0;">Лента ЦУП</h2>
+        <div class="row">
+          <button class="small danger" data-op="link:down" id="link-down">Оборвать связь</button>
+          <button class="small" data-op="link:up" id="link-up">Восстановить связь</button>
+        </div>
+      </div>
+      <form class="cup-form" id="cup-form" autocomplete="off">
+        <div class="row">
+          <select id="cup-to" title="Кому">{% for key, label in cup_audiences %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+          <select id="cup-kind" title="Тип">
+            <option value="open">Открытое</option>
+            <option value="receipt">С квитанцией</option>
+            <option value="commander">Шифровка лично командиру</option>
+            <option value="deputy">Шифровка лично заместителю</option>
+          </select>
+          <label><input type="checkbox" id="cup-cut"> обрывком</label>
+        </div>
+        <div class="row">
+          <input id="cup-from" list="cup-senders" placeholder="От кого: ЦУП" style="flex: 1 1 180px;">
+          <input id="cup-addressee" placeholder="Кому на ленте (необязательно)" style="flex: 1 1 180px;">
+          <datalist id="cup-senders">{% for s in cup_senders %}<option value="{{ s }}">{% endfor %}</datalist>
+        </div>
+        <textarea id="cup-text" maxlength="600" placeholder="Текст сообщения. Слова в [скобках] замените перед отправкой."></textarea>
+        <input type="hidden" id="cup-template">
+        <div class="row">
+          <button class="primary" type="submit">Отправить</button>
+          <button type="button" id="cup-clear">Очистить</button>
+          <span class="dim" id="cup-from-tpl"></span>
+        </div>
+        <p class="dim" style="margin: 0; font-size: 13px;">Без связи с поверхностью до постов доходит только обрывок; остальное не доставляется и не копится — в списке ниже оно помечено «не доставлено».</p>
+      </form>
+      <details>
+        <summary style="min-height: 40px; display: flex; align-items: center; cursor: pointer;">Шаблоны сообщений по актам</summary>
+        {% for g in cup_groups %}
+        <div class="sci-sub">
+          <h3>{{ g.title }}</h3>
+          {% for t in g.templates %}
+          <div class="tpl">
+            <div class="btns">
+              {% if t.audience == 'choose' %}{% for sid, stitle in stations %}<button class="small" data-op="cup:{{ t.key }}@{{ sid }}">✉ {{ stitle }}</button>{% endfor %}
+              {% elif t.needs_edit %}<button class="small" data-edit="{{ t.key }}">✎ В форму</button>
+              {% else %}<button class="small" data-op="cup:{{ t.key }}">✉</button>{% endif %}
+              {% if not t.needs_edit %}<button class="small" data-edit="{{ t.key }}" title="Открыть в форме">✎</button>{% endif %}
+            </div>
+            <div><b>{{ t.title }}</b><span class="sent" data-sent="{{ t.key }}"></span>{% if t.when %} <span class="dim">· {{ t.when }}</span>{% endif %}
+              {% if t.personal %} <span class="badge">шифровка</span>{% endif %}{% if t.receipt %} <span class="badge">квитанция</span>{% endif %}{% if t.cut %} <span class="badge">обрывок</span>{% endif %}
+              <div class="txt">{{ t.sender }}: {{ t.text|truncatechars:140 }}</div></div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </details>
+      <div class="sci-sub">
+        <h3>Отправлено</h3>
+        <ol class="cup-sent" id="cup-sent"></ol>
+        <p class="dim" id="cup-sent-empty" style="margin: 0;">Сообщений не было.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+        <h2 style="margin: 0;">Донесения</h2>
+        <div class="row"><span class="badge win-now" id="win-now">окно связи</span>
+          <button class="small" data-op="science:window">Окно связи сейчас</button></div>
+      </div>
+      <table class="reports">
+        <tbody id="reports"></tbody>
+      </table>
+      <p class="dim" id="reports-empty" style="margin: 6px 0 0;">Донесений нет. Вердикт ставит сервер по ключу из YAML, мастер может его поправить. Новость — кнопкой в строке донесения.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Звук</h2>
+      <table>
+        <tbody>
+          {% for key, label in content.channels.items %}
+          <tr><td>{{ label }}</td><td class="ch-now" id="ch-{{ key }}">—</td>
+              <td><button class="small" data-op="stop:{{ key }}">■</button></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="row" style="margin: 8px 0;"><button class="danger" data-op="stop:all">Тишина везде</button></div>
+      <details>
+        <summary style="min-height: 40px; display: flex; align-items: center; cursor: pointer;">Все оповещения</summary>
+        <table class="sounds">
+          {% for s in content.sounds %}
+          <tr><td>{{ s.title }}{% if s.loop %} <span class="dim">(по кругу)</span>{% endif %}</td>
+            <td class="row">
+              {% for key, label in content.channels.items %}
+              <button class="small {% if key == s.channel %}primary{% endif %}" data-op="sound:{{ s.key }}@{{ key }}" title="{{ label }}">{% if key == 'all' %}Все{% else %}{{ label|slice:":1" }}{% endif %}</button>
+              {% endfor %}
+            </td></tr>
+          {% endfor %}
+        </table>
+      </details>
+    </section>
+
+    <section class="panel">
+      <h2>Ход игры</h2>
+      {% for act in content.acts %}
+      <div class="act">
+        <h3>{{ act.title }}</h3>
+        {% for step in act.steps %}
+        <div class="step">
+          <p>{{ step.text }}{% if step.minutes %}<span class="min">{{ step.minutes }} мин</span>{% endif %}</p>
+          {% if step.actions %}<div class="row">{% for a in step.actions %}<button class="small" {% if a.edit %}data-edit="{{ a.edit }}"{% else %}data-op="{{ a.op }}"{% endif %}>{{ a.label }}</button>{% endfor %}</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </section>
+
+    <section class="panel">
+      <h2>Служебный доступ: консоли ракет</h2>
+      <p class="dim" style="margin: 0 0 6px; font-size: 13px;">На планшете — кнопка «Служебный доступ». Раздел открывается кодом консоли (командир) или вторым ключом (замком); пуск по наземной цели подтверждает второй из двух. Неверные коды — в журнале.</p>
+      {% for c in consoles %}
+      <div class="console-card">
+        <div class="row"><b>{{ c.get_station_display }}</b>
+          <span class="dim">ракет:</span> <b class="mono" id="rockets-{{ c.station }}">{{ c.rockets }}</b>
+          <button class="small" data-op="console:{{ c.station }}:less">−</button>
+          <button class="small" data-op="console:{{ c.station }}:more">+</button></div>
+        <div class="row"><span class="dim">код:</span>
+          <input class="mono" id="code-{{ c.station }}" value="{{ c.code }}" inputmode="numeric" maxlength="8">
+          <button class="small" data-code="{{ c.station }}">Сменить</button></div>
+        <div class="row"><span class="dim">второй ключ:</span>
+          <input class="mono" id="key2-{{ c.station }}" value="{{ c.deputy_key }}" inputmode="numeric" maxlength="8">
+          <button class="small" data-key2="{{ c.station }}">Сменить</button></div>
+        <div class="dim" id="strike-{{ c.station }}">Наземная цель: пуска не было</div>
+      </div>
+      {% endfor %}
+      <div class="row" style="margin-top: 8px;"><button data-op="console:all:lock">Запереть консоли на планшетах</button></div>
+      <div class="row" style="margin-top: 8px;"><span>Наземная цель (Ф-5в):</span> <span class="badge" id="strike-state">выключена</span>
+        <button class="small danger" data-op="strike:on">Включить</button>
+        <button class="small" data-op="strike:off">Выключить</button></div>
+      <p class="dim" style="margin: 6px 0 0; font-size: 13px;">Режим консоли станций: сектор со снимка своей станции и второй ключ заместителя, одна цель на станцию, ракеты ПРО не тратятся. На планшете после пуска — «Пуск произведён. Подтверждения нет».</p>
+    </section>
+
+    <section class="panel">
+      <h2>Наука</h2>
+      <div>
+        <h3 style="font-size: 15px; margin: 0 0 6px;">Интерферометр <span class="dim" id="joint-count"></span></h3>
+        <p id="joint-state" style="margin: 0 0 6px;">Сеансов не было.</p>
+        <div class="row"><button class="small danger" data-op="science:session_abort" id="joint-abort" hidden>Сорвать сеанс</button></div>
+      </div>
+      <div class="sci-sub">
+        <h3>Спектрометр <span class="dim" id="spectro-sum"></span></h3>
+        <table><thead><tr><th>№</th><th>Ключ</th>{% for p in content.posts %}{% if p.kind == 'station' %}<th>{{ p.title }}</th>{% endif %}{% endfor %}<th></th></tr></thead>
+          <tbody id="samples"></tbody></table>
+      </div>
+      <div class="sci-sub">
+        <h3>Акты анализа <span class="dim">последние, полностью</span></h3>
+        <div class="papers" id="papers"></div>
+        <p class="dim" id="papers-empty" style="margin: 0;">Анализов не было.</p>
+      </div>
+      <div class="sci-sub sp-edit">
+        <div class="row" style="justify-content: space-between;">
+          <h3 style="margin: 0;">Минералы и таблицы станций <span class="dim" id="sp-custom"></span></h3>
+          <span class="warn" id="sp-dirty" hidden>не сохранено</span>
+        </div>
+        <p class="dim" style="margin: 4px 0; font-size: 13px;">На этот сеанс. Меняет анализы и сверку донесений с ключом с этого момента; таблица на планшете обновится сама. Цвет без минерала станция видит только цветом и числом капелек.</p>
+        <table><thead><tr><th>Ключ</th><th>Минерал</th><th>Ценная руда</th><th>Пометка</th><th></th></tr></thead>
+          <tbody id="sp-minerals"></tbody></table>
+        <div class="row" style="margin: 6px 0;"><button class="small" id="sp-add">+ минерал</button></div>
+        <table><thead id="sp-tables-head"></thead><tbody id="sp-tables"></tbody></table>
+        <div class="row" style="margin-top: 6px;">
+          <button class="primary" id="sp-save">Сохранить</button>
+          <button id="sp-cancel">Отменить правку</button>
+          <button class="small" data-op="spectro:reset" id="sp-reset">Как в YAML</button>
+        </div>
+      </div>
+      <div class="sci-sub">
+        <h3>Объекты Вуали</h3>
+        <table><thead><tr><th>Сектор</th><th>Объект</th><th>Ск.</th><th>Сопровождают</th></tr></thead>
+          <tbody id="veil"></tbody></table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Журнал</h2>
+      <ol class="events" id="events"></ol>
+    </section>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+{{ cup_forms|json_script:"cup-forms" }}
+
+<script src="{% static 'rg/radar.js' %}"></script>
+<script>
+(function () {
+  'use strict';
+  var URLS = {state: '{% url "rg:master_state" game.pk %}', action: '{% url "rg:master_action" game.pk %}'};
+  var CSRF = '{{ csrf_token }}';
+  // Пульту видно всё: за краем выбранного масштаба — отметки всех объектов, кроме метеоров.
+  var radar = new RgRadar(document.getElementById('radar'), {colors: {{ colors_json|safe }},
+                                                            edge: ['station', 'connector', 'shuttle', 'rocket', 'veil']});
+  var $ = function (id) { return document.getElementById(id); };
+  var range = 1500, selected = null, state = null, seenAlert = null, sig = {};
+  var CUP_FORMS = JSON.parse($('cup-forms').textContent);
+  var CONFIRM = {'link:down': 'Точно оборвать связь?', 'strike:on': 'Точно включить наземную цель?',
+                 'fuel:burn': 'Точно: аварийный расход?', 'spectro:reset': 'Точно вернуть YAML?'};
+
+  function toast(text) {
+    var el = $('toast'); el.textContent = text; el.hidden = false;
+    clearTimeout(toast.t); toast.t = setTimeout(function () { el.hidden = true; }, 4000);
+  }
+
+  function act(data) {
+    return fetch(URLS.action, {method: 'POST', body: new URLSearchParams(data), credentials: 'same-origin',
+                               headers: {'X-CSRFToken': CSRF, 'Accept': 'application/json'}})
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.ok) toast(j.error || 'Ошибка'); else if (j.notice) toast(j.notice);
+        if (j.objects) apply(j);
+        return j;
+      })
+      .catch(function () { toast('Нет связи с сервером'); });
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.news) {
+      var sel = document.querySelector('select[data-news-sound="' + b.dataset.news + '"]');
+      act({op: 'science:news:' + b.dataset.news, sound: sel ? sel.value : ''});
+      return;
+    }
+    if (b.dataset.op && CONFIRM[b.dataset.op] && !b.dataset.armed) {
+      var was = b.textContent;
+      b.dataset.armed = '1'; b.textContent = CONFIRM[b.dataset.op]; b.classList.add('armed');
+      setTimeout(function () { delete b.dataset.armed; b.textContent = was; b.classList.remove('armed'); }, 3000);
+      return;
+    }
+    if (b.dataset.edit) { cupEdit(b.dataset.edit); return; }
+    if (b.dataset.fuel) { act({op: 'fuel:' + b.dataset.fuel + ':set', value: b.dataset.value}); return; }
+    if (b.dataset.fuelSet) { act({op: 'fuel:' + b.dataset.fuelSet + ':set', value: $('fuel-in-' + b.dataset.fuelSet).value}); return; }
+    if (b.dataset.key2) { act({op: 'console:' + b.dataset.key2 + ':key2', code: $('key2-' + b.dataset.key2).value}); return; }
+    if (b.dataset.op) {
+      if (b.dataset.op === 'spectro:reset') spDirty(false);
+      act({op: b.dataset.op});
+    }
+    else if (b.dataset.range) { range = +b.dataset.range; if (state) apply(state); }
+    else if (b.dataset.steer && selected) {
+      if (b.dataset.steer === 'remove' && !b.dataset.armed) {
+        b.dataset.armed = '1'; b.textContent = 'Точно убрать?';
+        setTimeout(function () { delete b.dataset.armed; b.textContent = 'Убрать'; }, 3000);
+        return;
+      }
+      act({op: 'obj:' + selected + ':' + b.dataset.steer, n: b.dataset.n});
+    }
+    else if (b.dataset.code) {
+      act({op: 'console:' + b.dataset.code + ':code', code: $('code-' + b.dataset.code).value});
+    }
+  });
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.dataset && t.dataset.verdict) act({op: 'science:verdict:' + t.dataset.verdict + ':' + t.value});
+  });
+
+  function fmt(h) { return ('00' + h).slice(-3) + '°'; }
+  function clock(sec) { return Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2); }
+  function changed(key, data) { var j = JSON.stringify(data); if (sig[key] === j) return false; sig[key] = j; return true; }
+  function cell(tr, text, cls) { var td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text; tr.appendChild(td); return td; }
+  function line(td, text, cls) { var d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; td.appendChild(d); return d; }
+
+  function applyScience(sc) {
+    var w = sc.window;
+    $('win-now').textContent = w.open ? 'окно связи открыто, ещё ' + clock(w.left) : 'окно связи через ' + clock(w.left);
+    $('win-now').className = 'badge win-now ' + (w.open ? 'on' : '');
+    $('reports-empty').hidden = sc.reports.length > 0;
+    if (changed('reports', sc.reports)) {
+      var tb = $('reports'); tb.innerHTML = '';
+      sc.reports.forEach(function (r) {
+        var tr = document.createElement('tr'); tr.className = r.status;
+        var t0 = cell(tr, '');
+        line(t0, time(r.at), 'mono dim'); line(t0, r.station_title);
+        if (r.doc) { line(t0, r.doc.no, 'mono'); line(t0, r.doc.out, 'dim'); }
+        var t1 = cell(tr, '');
+        line(t1, r.kind_title + ' ' + r.key + (r.key_title ? ' (' + r.key_title + ')' : ''));
+        line(t1, r.conclusion + (r.value !== null ? ', ' + r.value : '') + ' · ' + r.signer, 'dim');
+        line(t1, (r.status === 'queued' ? 'в очереди' : 'отправлено') + (r.doc ? ' · ' + r.doc.time
+          + (r.doc.sent_time ? ' → ' + r.doc.sent_time : '') : ''), 'dim');
+        if (r.doc && r.doc.attach) line(t1, 'Прил.: ' + r.doc.attach, 'dim');
+        var t2 = cell(tr, '');
+        line(t2, 'ключ: ' + (r.right || 'нет'), 'dim');
+        var sel = document.createElement('select'); sel.dataset.verdict = r.id;
+        Object.keys(sc.verdicts).forEach(function (k) {
+          var o = document.createElement('option'); o.value = k;
+          o.textContent = sc.verdicts[k] + (k === r.verdict ? ' (сервер)' : '');
+          if (k === r.effective) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.className = 'v-' + r.effective;
+        t2.appendChild(sel);
+        var t3 = cell(tr, '');
+        if (r.status === 'sent') {
+          var snd = document.createElement('select'); snd.dataset.newsSound = r.id;
+          sc.sounds.forEach(function (x) {
+            var o = document.createElement('option'); o.value = x.key; o.textContent = x.title;
+            if (x.key === r.news_default) o.selected = true;
+            snd.appendChild(o);
+          });
+          t3.appendChild(snd);
+          var b = document.createElement('button');
+          b.className = 'small ' + (r.effective === 'ok' ? 'primary' : '');
+          b.dataset.news = r.id; b.textContent = r.news ? 'Новость ещё раз' : '▶ Новость';
+          t3.appendChild(b);
+        }
+        tb.appendChild(tr);
+      });
+    }
+    var parts = Object.keys(sc.analyses).map(function (k) { return k + ' ' + sc.analyses[k]; });
+    $('spectro-sum').textContent = 'анализов: ' + parts.join(', ') + ' · полных: ' + sc.full;
+    if (changed('samples', sc.samples)) {
+      var ts = $('samples'); ts.innerHTML = '';
+      sc.samples.forEach(function (x) {
+        var tr = document.createElement('tr');
+        cell(tr, x.key, 'mono'); cell(tr, x.answer);
+        Object.keys(x.by).forEach(function (st) {
+          cell(tr, x.by[st] === 'ok' ? '✓' : (x.by[st] === 'bad' ? '✗ не сошлось' : '—'), x.by[st] === 'ok' ? 'v-ok' : 'dim');
+        });
+        cell(tr, x.broken ? 'разрушен' : '', 'warn');
+        ts.appendChild(tr);
+      });
+    }
+    $('papers-empty').hidden = sc.papers.length > 0;
+    if (changed('papers', sc.papers)) {
+      var pp = $('papers'); pp.innerHTML = '';
+      var PA = sc.paperwork.analysis;
+      sc.papers.forEach(function (a) {
+        var box = document.createElement('div'); box.className = 'paper';
+        var head = document.createElement('div'); head.className = 'p-head';
+        head.innerHTML = '<span></span><span class="grif"></span>';
+        head.firstChild.textContent = a.station_title + ' · ' + PA.title + ' № ' + a.doc.no;
+        head.lastChild.textContent = PA.grif;
+        box.appendChild(head);
+        line(box, [PA.form, a.doc.time, time(a.at), 'образец №' + a.sample, a.shape, a.doc.out].join(' · '), 'dim');
+        var t = document.createElement('table');
+        t.innerHTML = '<tr><th>Цвет</th><th>Подсчёт</th><th>Состав</th><th>По таблице станции</th></tr>';
+        a.bars.forEach(function (b, i) {
+          var tr = document.createElement('tr');
+          cell(tr, b.title); cell(tr, String(b.count), 'mono');
+          cell(tr, String(a.truth[i]), 'mono' + (Math.abs(b.count - a.truth[i]) > 1 ? ' warn' : ''));
+          cell(tr, b.name || '—', b.name ? '' : 'dim');
+          t.appendChild(tr);
+        });
+        box.appendChild(t);
+        line(box, (a.matched ? 'Заключение станции: ' : '') + a.verdict, a.matched ? '' : 'warn');
+        if (a.joint) line(box, a.joint, 'joint');
+        a.notes.forEach(function (n) { line(box, n, 'dim'); });
+        line(box, 'Ключ по образцу: ' + (a.answer || '—'), 'dim');
+        line(box, 'Исполнитель: ' + PA.executor + ' · Визы: ' + PA.visas.join(', ') + ' · Прил.: ' + (PA.attach[''] || '—'), 'dim');
+        pp.appendChild(box);
+      });
+    }
+    if (changed('veil', sc.veil)) {
+      var tv = $('veil'); tv.innerHTML = '';
+      sc.veil.forEach(function (v) {
+        var tr = document.createElement('tr');
+        cell(tr, v.sector, 'mono');
+        var c = cell(tr, v.name + (v.danger ? ' — опасен' : ''));
+        if (v.hidden_for.length) line(c, 'не виден: ' + v.hidden_for.join(', '), 'dim');
+        if (v.note) line(c, v.note, 'dim');
+        cell(tr, String(v.speed), 'mono');
+        cell(tr, v.track === null ? '—' : (v.track.join(', ') || 'никто'));
+        tv.appendChild(tr);
+      });
+    }
+    $('joint-count').textContent = '· завершено ' + sc.sessions.done + ', сорвано ' + sc.sessions.failed;
+    var s = sc.session, txt = 'Сеансов не было.';
+    if (s) {
+      var names = Object.keys(s.numbers);
+      var nums = names.map(function (n) { return n + ' ' + s.numbers[n].join('·') + (s.ok[n] ? ' ✓' : '') + (s.tries[n] ? ' (попыток ' + s.tries[n] + ')' : ''); }).join('; ');
+      txt = '«' + s.title + '», предложил ' + s.opener + ': ' + ({waiting: 'ждёт соседей', open: 'идёт', done: 'завершён', failed: 'сорван'})[s.status]
+        + (s.left ? ', осталось ' + clock(s.left) : '') + (s.reason ? ' — ' + s.reason : '') + '. ' + nums;
+    }
+    $('joint-state').textContent = txt;
+    $('joint-abort').hidden = !(s && (s.status === 'waiting' || s.status === 'open'));
+  }
+  function time(iso) { var d = new Date(iso); return d.toTimeString().slice(0, 8); }
+
+  // --- лента ЦУП --------------------------------------------------------------------------
+  function cupEdit(key) {
+    var f = CUP_FORMS[key];
+    if (!f) return;
+    $('cup-to').value = f.to === 'choose' ? 'gondwana' : f.to;
+    $('cup-kind').value = f.kind; $('cup-cut').checked = !!f.cut;
+    $('cup-from').value = f.from; $('cup-addressee').value = f.addressee; $('cup-text').value = f.text;
+    $('cup-template').value = key;
+    $('cup-from-tpl').textContent = 'из шаблона';
+    $('cup-panel').scrollIntoView({behavior: 'smooth', block: 'start'});
+    $('cup-text').focus();
+  }
+  function cupClear() {
+    $('cup-text').value = ''; $('cup-template').value = ''; $('cup-addressee').value = '';
+    $('cup-cut').checked = false; $('cup-from-tpl').textContent = '';
+  }
+  $('cup-clear').addEventListener('click', cupClear);
+  $('cup-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    act({op: 'cupfree', to: $('cup-to').value, kind: $('cup-kind').value, cut: $('cup-cut').checked ? '1' : '',
+         from: $('cup-from').value, addressee: $('cup-addressee').value, text: $('cup-text').value,
+         template: $('cup-template').value}).then(function (j) { if (j && j.ok) cupClear(); });
+  });
+  function applyCup(s) {
+    var c = s.cup;
+    $('b-link').textContent = c.down ? 'НЕТ СВЯЗИ с поверхностью' : 'связь есть';
+    $('b-link').className = 'badge ' + (c.down ? 'alert' : 'on');
+    $('b-strike').textContent = s.strike_enabled ? 'НАЗЕМНАЯ ЦЕЛЬ ВКЛ.' : 'наземная цель выкл.';
+    $('b-strike').className = 'badge ' + (s.strike_enabled ? 'alert' : '');
+    $('strike-state').textContent = s.strike_enabled ? 'включена' : 'выключена';
+    $('strike-state').className = 'badge ' + (s.strike_enabled ? 'alert' : '');
+    $('link-down').hidden = c.down; $('link-up').hidden = !c.down;
+    document.querySelectorAll('[data-sent]').forEach(function (x) {
+      var n = c.sent[x.dataset.sent]; x.textContent = n ? ' ✓' + (n > 1 ? n : '') : '';
+    });
+    $('cup-sent-empty').hidden = c.batches.length > 0;
+    if (!changed('cup', c.batches)) return;
+    var ol = $('cup-sent'); ol.innerHTML = '';
+    c.batches.forEach(function (b) {
+      var li = document.createElement('li'); li.className = b.status;
+      var marks = [b.personal ? 'шифровка' : '', b.receipt ? 'квитанция' : '', b.cut ? 'обрывок' : ''].filter(Boolean);
+      line(li, time(b.at) + ' · ' + b.from + ' → ' + b.to + ' (' + b.posts.map(function (p) { return p.post; }).join(', ') + ')'
+        + (marks.length ? ' · ' + marks.join(', ') : '') + (b.status === 'lost' ? ' · НЕ ДОСТАВЛЕНО: нет связи' : ''), 'mono');
+      line(li, b.text);
+      b.posts.forEach(function (p) {
+        var bits = [];
+        if (b.receipt) bits.push(p.answer ? p.answer + ' в ' + time(p.answered_at) + (p.no_ack ? ' (без связи)' : '') : 'ответа нет');
+        if (b.personal) bits.push(p.opened_at ? 'вскрыта в ' + time(p.opened_at) : 'не вскрыта');
+        if (bits.length) line(li, p.post + ': ' + bits.join(', '), 'ans');
+      });
+      ol.appendChild(li);
+    });
+  }
+
+  function apply(s) {
+    state = s;
+    $('b-radar').textContent = s.running ? 'радар: ход' : 'радар: пауза';
+    $('b-radar').className = 'badge ' + (s.running ? 'on' : '');
+    $('b-assembled').textContent = s.assembled ? 'Родиния собрана' : 'не собрана';
+    $('b-assembled').className = 'badge ' + (s.assembled ? 'on' : '');
+    $('b-tick').textContent = 'шаг ' + s.tick;
+    var cx = s.center ? s.center.x : 0, cy = s.center ? s.center.y : 0;
+    var groups = {}, objs = [];
+    s.objects.forEach(function (o) {                      // состыкованные — одной меткой, подписи столбиком
+      var g = groups[o.group];
+      if (g) { g.names.push(o.name); g.ids.push(o.id); if (o.kind === 'connector') g.kind = 'connector'; return; }
+      groups[o.group] = {id: o.id, name: o.name, names: [o.name], ids: [o.id], kind: o.kind, dx: o.x - cx, dy: o.y - cy};
+      objs.push(groups[o.group]);
+    });
+    radar.set({objects: objs, range: range, selected: selected});
+
+    var tbody = $('objects'); tbody.innerHTML = '';
+    if (selected && !s.objects.some(function (o) { return o.id === selected; })) selected = null;
+    s.objects.forEach(function (o) {
+      var tr = document.createElement('tr');
+      tr.dataset.id = o.id;
+      if (o.id === selected) tr.className = 'sel';
+      var note = o.follow ? '→ ' + o.follow : (o.group !== o.id ? 'в связке' : '');
+      tr.innerHTML = '<td></td><td class="mono"></td><td class="mono"></td><td class="mono"></td><td class="dim"></td>';
+      tr.children[0].textContent = o.name + (o.owner ? ' (' + o.owner + ')' : '') + (o.fuel !== undefined ? ' · топливо ' + o.fuel + '%' : '');
+      tr.children[1].textContent = o.x + ', ' + o.y;
+      tr.children[2].textContent = fmt(o.heading);
+      tr.children[3].textContent = o.speed;
+      tr.children[4].textContent = note;
+      tr.addEventListener('click', function () { selected = o.id; apply(state); });
+      tbody.appendChild(tr);
+    });
+    var sel = s.objects.filter(function (o) { return o.id === selected; })[0];
+    $('steer').hidden = !sel;
+    if (sel) $('steer-name').textContent = sel.name;
+
+    Object.keys(s.audio).forEach(function (name) {
+      var ch = s.audio[name], el = $('ch-' + name);
+      if (!el) return;
+      if (!ch.sound) { el.textContent = '—'; return; }
+      var sec = Math.max(0, Math.round((s.now_ms - ch.started_ms) / 1000));
+      el.textContent = ch.title + ' · ' + Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2);
+    });
+    applyScience(s.science);
+    applyCup(s);
+    applyFuel(s);
+    renderSpectro(s.spectro);
+    Object.keys(s.consoles).forEach(function (st) {
+      var el = $('rockets-' + st); if (el) el.textContent = s.consoles[st].rockets;
+      var sk = $('strike-' + st), k = s.consoles[st].strike;
+      if (sk) {
+        sk.textContent = k ? 'НАЗЕМНАЯ ЦЕЛЬ: пуск в ' + time(k.at) + ', сектор ' + k.sector + ' — ' + k.region
+                           : 'Наземная цель: пуска не было';
+        sk.className = k ? 'warn' : 'dim';
+      }
+    });
+
+    var ev = $('events'); ev.innerHTML = '';
+    s.events.forEach(function (e) {
+      var li = document.createElement('li'); li.className = e.kind;
+      li.innerHTML = '<span class="t mono"></span><span></span>';
+      li.firstChild.textContent = time(e.at); li.lastChild.textContent = e.text;
+      ev.appendChild(li);
+    });
+    var hot = s.events.filter(function (e) { return e.kind === 'launch' || e.kind === 'destroy' || e.kind === 'strike'; })[0];
+    if (hot && hot.at !== seenAlert) {
+      var box = $('alert'), sticky = hot.kind === 'strike';     // наземная цель — пока мастер не коснётся
+      box.textContent = time(hot.at) + ' — ' + hot.text + (sticky ? ' (коснитесь, чтобы скрыть)' : '');
+      box.className = 'alert-box' + (sticky ? ' strike' : '');
+      box.hidden = false;
+      seenAlert = hot.at;
+      clearTimeout(box.t);
+      if (!sticky) box.t = setTimeout(function () { box.hidden = true; }, 20000);
+    }
+  }
+
+  $('alert').addEventListener('click', function () { $('alert').hidden = true; });
+
+  // --- метеоры и топливо ---------------------------------------------------------------------
+  function applyFuel(s) {
+    Object.keys(s.fuel).forEach(function (st) {
+      var row = $('fuel-' + st); if (!row) return;
+      var f = s.fuel[st];
+      row.className = 'fuel-row' + (f <= 0 ? ' empty' : (f < 25 ? ' low' : ''));
+      row.querySelector('.fbar i').style.width = Math.max(0, Math.min(100, f)) + '%';
+      row.querySelector('[data-fuel-text]').textContent = f + '%' + (f <= 0 ? ' — дрейф' : '');
+    });
+    $('b-meteors').hidden = !s.alarm;
+    $('meteor-state').textContent = s.alarm ? 'поток у станций: ' + s.alarm.title : (s.meteors ? 'метеоров на радаре: ' + s.meteors : 'метеоров нет');
+    $('meteor-state').className = 'badge ' + (s.alarm ? 'alert' : '');
+    $('b-meteors').className = 'badge alert';
+  }
+
+  // --- минералы и таблицы станций (правка на сеанс) -----------------------------------------
+  var sp = {data: null, colors: [], stations: {}, dirty: false};
+  function spDirty(on) { sp.dirty = on; $('sp-dirty').hidden = !on; }
+  function renderSpectro(x) {
+    if (!x || sp.dirty || !changed('spectro', x)) return;
+    sp.data = JSON.parse(JSON.stringify({minerals: x.minerals, tables: x.tables}));
+    sp.colors = x.colors; sp.stations = x.stations;
+    $('sp-custom').textContent = x.custom ? '· правлено на сеанс' : '· как в YAML';
+    drawSpectro();
+  }
+  function drawSpectro() {
+    var tb = $('sp-minerals'); tb.innerHTML = '';
+    Object.keys(sp.data.minerals).forEach(function (key) {
+      var m = sp.data.minerals[key], tr = document.createElement('tr');
+      cell(tr, key, 'mono dim');
+      var name = document.createElement('input'); name.type = 'text'; name.value = m.name; name.maxLength = 60;
+      name.addEventListener('input', function () { m.name = name.value; spDirty(true); });
+      cell(tr, '').appendChild(name);
+      var v = document.createElement('input'); v.type = 'checkbox'; v.checked = !!m.valuable;
+      v.addEventListener('change', function () { m.valuable = v.checked; spDirty(true); });
+      cell(tr, '').appendChild(v);
+      var note = document.createElement('input'); note.type = 'text'; note.value = m.note || ''; note.maxLength = 160;
+      note.addEventListener('input', function () { m.note = note.value; spDirty(true); });
+      cell(tr, '').appendChild(note);
+      var del = document.createElement('button'); del.className = 'small'; del.textContent = '✕'; del.type = 'button';
+      del.addEventListener('click', function () {
+        delete sp.data.minerals[key];
+        Object.keys(sp.data.tables).forEach(function (st) {
+          Object.keys(sp.data.tables[st]).forEach(function (c) { if (sp.data.tables[st][c] === key) delete sp.data.tables[st][c]; });
+        });
+        spDirty(true); drawSpectro();
+      });
+      cell(tr, '').appendChild(del);
+      tb.appendChild(tr);
+    });
+    var stations = Object.keys(sp.stations);
+    var head = $('sp-tables-head'); head.innerHTML = '';
+    var hr = document.createElement('tr');
+    ['Цвет'].concat(stations.map(function (st) { return sp.stations[st]; })).forEach(function (t) {
+      var th = document.createElement('th'); th.textContent = t; hr.appendChild(th);
+    });
+    head.appendChild(hr);
+    var tt = $('sp-tables'); tt.innerHTML = '';
+    sp.colors.forEach(function (c) {
+      var tr = document.createElement('tr');
+      cell(tr, c.title);
+      stations.forEach(function (st) {
+        var sel = document.createElement('select');
+        var none = document.createElement('option'); none.value = ''; none.textContent = '— (только цвет)'; sel.appendChild(none);
+        Object.keys(sp.data.minerals).forEach(function (key) {
+          var o = document.createElement('option'); o.value = key; o.textContent = sp.data.minerals[key].name || key;
+          sel.appendChild(o);
+        });
+        sel.value = (sp.data.tables[st] || {})[c.key] || '';
+        sel.addEventListener('change', function () {
+          sp.data.tables[st] = sp.data.tables[st] || {};
+          if (sel.value) sp.data.tables[st][c.key] = sel.value; else delete sp.data.tables[st][c.key];
+          spDirty(true);
+        });
+        cell(tr, '').appendChild(sel);
+      });
+      tt.appendChild(tr);
+    });
+  }
+  $('sp-add').addEventListener('click', function () {
+    if (!sp.data) return;
+    var n = 1; while (sp.data.minerals['m' + n]) n++;
+    sp.data.minerals['m' + n] = {name: '', valuable: false, note: ''};     // название впишите до сохранения
+    spDirty(true); drawSpectro();
+  });
+  $('sp-save').addEventListener('click', function () {
+    if (!sp.data) return;
+    act({op: 'spectro:save', data: JSON.stringify(sp.data)}).then(function (j) {
+      if (j && j.ok) { spDirty(false); sig.spectro = null; if (j.spectro) renderSpectro(j.spectro); toast('Минералы и таблицы сохранены'); }
+    });
+  });
+  $('sp-cancel').addEventListener('click', function () { spDirty(false); sig.spectro = null; if (state) renderSpectro(state.spectro); });
+
+  function poll() {
+    fetch(URLS.state, {credentials: 'same-origin', cache: 'no-store'})
+      .then(function (r) { return r.json(); }).then(apply)
+      .catch(function () {})
+      .then(function () { setTimeout(poll, 1000); });
+  }
+  poll();
+})();
+</script>
+{% endblock %}

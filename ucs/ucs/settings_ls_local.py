@@ -20,6 +20,7 @@ INSTALLED_APPS = [
     'server',
     'sim',
     'ls',
+    'rg',
 ]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',

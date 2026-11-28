@@ -1,0 +1,775 @@
+{% extends 'rg/base.html' %}
+{% load static %}
+{% block title %}{{ post.title }} — Родиния-1{% endblock %}
+{% block style %}
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  .app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line);
+         background: var(--panel); min-height: 44px; flex-wrap: wrap; }
+  .bar .name { font-weight: 700; letter-spacing: .05em; margin-right: auto; }
+  .bar .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px; }
+  .bar a { min-height: 36px; display: inline-flex; align-items: center; padding: 0 6px; }
+  .body { flex: 1; min-height: 0; display: flex; }
+  .tabs { flex: none; width: 152px; display: flex; flex-direction: column; gap: 6px; padding: 8px 0 8px 8px; }
+  .tabs button { position: relative; justify-content: flex-start; font-size: 15px; padding: 6px 10px; min-height: 60px; }
+  .tabs button.on { background: #17402d; border-color: var(--radar); color: #e9fff2; }
+  .tabs button.alert { animation: tab-alert 1s steps(2) infinite; }
+  @keyframes tab-alert { 50% { background: #4a1712; border-color: var(--warn); } }
+  .tabs .mark { position: absolute; right: 6px; top: 4px; font-size: 11px; color: #070b0a; background: var(--amber);
+                border-radius: 999px; padding: 0 6px; font-weight: 700; }
+  .tabs .mark:empty { display: none; }
+  .grid { flex: 1; min-width: 0; min-height: 0; display: flex; gap: 10px; padding: 8px; }
+  .radar-box { position: relative; flex: none; aspect-ratio: 1 / 1;
+               height: 100%; max-width: 64vw; align-self: center; }
+  .radar-box canvas { width: 100%; height: 100%; display: block; }
+  .lost { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+          color: var(--warn-ink); font-size: 22px; font-weight: 700; background: rgba(0,0,0,.6); border-radius: 50%; }
+  .side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .readout { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .readout div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; }
+  .readout small { display: block; color: var(--dim); font-family: ui-sans-serif, system-ui, sans-serif; font-size: 12px; }
+  .readout b { font-size: 20px; }
+  .docked { font-size: 14px; color: var(--accent); }
+  /* топливо — пятая клетка показаний: полоса внизу клетки, высоты не добавляет */
+  .readout.st { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  @media (min-aspect-ratio: 1/1) { .readout.st { grid-template-columns: repeat(3, minmax(0, 1fr)); } }  /* узкая колонка справа */
+  .readout .fuel { position: relative; overflow: hidden; }
+  .readout .fuel .fbar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--line); }
+  .readout .fuel .fbar i { display: block; height: 100%; width: 100%; background: var(--radar); }
+  .readout .fuel.low .fbar i { background: var(--amber); }
+  .readout .fuel.empty { border-color: var(--warn); }
+  .readout .fuel.empty .fbar i { background: var(--warn); }
+  .fuel-why { margin: 0; color: var(--warn-ink); font-size: 14px; font-weight: 600; }
+  .contacts li.far .k::before { content: '› '; }
+  .contacts li.far { color: var(--dim); }
+  .pad { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pad button { min-height: 64px; font-size: 18px; }
+  .pad .wide { grid-column: span 2; }
+  .contacts { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .contacts li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 2px; border-bottom: 1px solid var(--line); }
+  .contacts .k { color: var(--dim); }
+  .console h3 { margin: 0 0 6px; font-size: 17px; display: flex; justify-content: space-between; gap: 8px; }
+  .targets { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+  .targets button { width: 100%; justify-content: space-between; min-height: 52px; }
+  .targets button.sel { border-color: #fff; background: #3a1f1a; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row > button { flex: 1; }
+  .toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 90vw;
+           background: #3a1712; border: 1px solid var(--warn); color: #ffe9e6; padding: 10px 16px; border-radius: 10px; z-index: 30; }
+  .overlay { position: fixed; inset: 0; z-index: 20; background: rgba(4,8,6,.92);
+             display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .unlock { flex-direction: column; text-align: center; gap: 14px; font-size: 20px; cursor: pointer; }
+  .unlock b { font-size: 28px; letter-spacing: .06em; }
+  .keypad { width: min(360px, 92vw); }
+  .keypad .code { font: 700 34px/1 ui-monospace, monospace; letter-spacing: .35em; text-align: center;
+                  padding: 12px; margin-bottom: 10px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; min-height: 60px; }
+  .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .keys button { min-height: 60px; font-size: 24px; }
+  /* наука */
+  .sci { flex: 1; min-width: 0; min-height: 0; padding: 8px; }
+  .pane { height: 100%; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 12px; }
+  .col { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .col > div:not(.win):not(.row):not(.clock), #sp-counts { display: grid; gap: 8px; align-content: start; }
+  .sci .keys { margin-top: 0; }
+  .sci h3 { font-size: 16px; margin: 4px 0 0; color: var(--accent); }
+  .sci p { margin: 0; }
+  .step-title { color: var(--dim); font-size: 15px; }
+  .summary { font-weight: 700; min-height: 1.4em; }
+  .summary:empty { display: none; }
+  .big { font-size: 20px; font-weight: 700; }
+  .hint { font-size: 14px; }
+  .result { font-size: 19px; font-weight: 700; color: #e9fff2; }
+  .joint { color: var(--amber); font-weight: 600; }
+  .win { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; min-height: 48px;
+         border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); font-size: 17px; }
+  .win b { font-size: 22px; }
+  .win.open { border-color: var(--radar); background: #123326; color: #e9fff2; }
+  .win.down { border-color: var(--warn); background: #2a110d; color: var(--warn-ink); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .tiles button { min-height: 60px; font-size: 17px; }
+  .tiles button.sel { background: #17402d; border-color: #fff; color: #fff; }
+  .codebox { font-size: 32px; font-weight: 700; letter-spacing: .25em; text-align: center; padding: 8px; min-height: 58px;
+             background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; white-space: pre; }
+  .sci .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+  .sci .keys button { min-height: 56px; font-size: 24px; }
+  .sci .keys button.fn { font-size: 17px; }
+  .row.nav > button { min-height: 60px; font-size: 18px; }
+  .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .list > li { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; }
+  .list > li.st-sent { border-color: var(--line-strong); }
+  .list > li.st-withdrawn { opacity: .55; }
+  .list .row button { flex: 1; }
+  .receipt { color: var(--accent); }
+  /* служебные бланки: акт анализа и донесение — компактно, чтобы на 8" не листать */
+  .paper { background: #10140f; border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 10px;
+           display: grid; gap: 3px; }
+  .paper .p-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700;
+                   color: #f2e6c4; letter-spacing: .02em; }
+  .paper .grif { font-size: 11px; font-weight: 600; color: var(--amber); text-transform: uppercase; white-space: nowrap; }
+  .paper .p-meta, .paper .p-foot { font-size: 12px; color: var(--dim); line-height: 1.3; }
+  .paper .p-body { font-size: 15px; }
+  .paper .p-rows { font-size: 14px; }
+  .paper .result { font-size: 17px; }
+  .paper p { margin: 0; font-size: 14px; }
+  .list > li.paper { padding: 6px 10px; gap: 3px; }
+  .count-row { display: grid; grid-template-columns: 1fr 64px 52px 64px; gap: 6px; align-items: center; }
+  .count-row button { font-size: 26px; padding: 0; }
+  .count-row b { font-size: 26px; text-align: center; }
+  .cname { display: flex; align-items: center; gap: 8px; font-size: 17px; }
+  .sw { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); flex: none; }
+  .table { list-style: none; margin: 0; padding: 0; font-size: 15px; display: grid; gap: 4px; }
+  .table li { display: flex; align-items: center; gap: 8px; }
+  #sp-canvas { width: 100%; height: 130px; display: block; border-radius: 10px; border: 1px solid var(--line); }
+  .clock { display: flex; align-items: baseline; gap: 10px; }
+  .clock b { font-size: 34px; }
+  .clock small { color: var(--dim); }
+  .readings { display: flex; gap: 18px; }
+  .readings small { display: block; color: var(--dim); font-size: 12px; font-family: ui-sans-serif, system-ui, sans-serif; }
+  .readings b { font-size: 28px; }
+  .phases { font-size: 44px; font-weight: 700; letter-spacing: .08em; color: #e9fff2; text-align: center; padding: 8px;
+            background: #123326; border: 1px solid var(--radar); border-radius: 12px; }
+  /* лента ЦУП */
+  .ticker { display: grid; gap: 2px; justify-content: stretch; justify-items: start; text-align: left; min-height: 64px; padding: 6px 10px;
+            background: #10140f; border-color: var(--amber); font-weight: 500; }
+  .ticker .t-head { font-size: 12px; color: var(--amber); font-family: ui-monospace, monospace; }
+  .ticker .t-text { font-family: ui-monospace, monospace; font-size: 15px; line-height: 1.3; color: #f2e6c4;
+                    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ticker.alert { animation: tab-alert 1s steps(2) infinite; }
+  .ticker.down { border-color: var(--warn); }
+  .ticker.down .t-text { color: var(--warn-ink); }
+  .feed { max-width: 900px; margin: 0 auto; height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .cup-down { font-size: 22px; font-weight: 700; text-align: center; padding: 12px; color: var(--warn-ink);
+              border: 1px solid var(--warn); border-radius: 12px; background: #2a110d; letter-spacing: .04em; }
+  .msg { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: grid; gap: 6px; }
+  .msg.unread { border-color: var(--amber); }
+  .msg.cipher { border-style: dashed; }
+  .m-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-size: 14px; }
+  .m-text { margin: 0; font-family: ui-monospace, monospace; font-size: 17px; line-height: 1.35; color: #f2e6c4; }
+  .m-sealed { color: var(--amber); font-weight: 700; letter-spacing: .03em; }
+  .m-note, .m-answer { margin: 0; font-size: 15px; }
+  .tag { font-size: 12px; border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 6px; color: var(--dim); }
+  .msg .row > button { flex: 1 1 150px; }
+  button.armed { background: #4a3812; border-color: var(--amber); }
+  /* наземная цель */
+  .strike-box h3 { color: var(--warn-ink); }
+  .strike-box .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
+  .strike-box .keys button { min-height: 56px; font-size: 22px; }
+  .strike-box .codebox { font-size: 28px; font-weight: 700; letter-spacing: .2em; text-align: center; padding: 6px;
+                         background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; }
+  .strike-done { font-size: 19px; font-weight: 700; color: #ffe9e6; margin: 4px 0; }
+  /* Портрет (планшет 8" — около 600×960 CSS px): вкладки двумя ровными рядами, радар поменьше,
+     кнопки управления одним рядом, чтобы повороты были видны без прокрутки. */
+  @media (max-aspect-ratio: 1/1) {
+    .body { flex-direction: column; }
+    .tabs { width: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); padding: 8px 8px 0; }
+    .tabs button { justify-content: center; font-size: 15px; padding: 4px 6px; min-height: 50px; }
+    .pane { grid-template-columns: 1fr; height: auto; }
+    .sci { overflow-y: auto; }
+    .col { overflow: visible; }
+    .grid { flex-direction: column; }
+    .radar-box { height: auto; max-width: none; width: min(100%, 48vh); width: min(100%, 48dvh); align-self: center; }
+    .side { overflow-y: auto; }
+    .pad { grid-template-columns: repeat(4, 1fr); }
+    .pad .wide { grid-column: auto; }
+    .pad button { font-size: 16px; padding: 8px 4px; }
+    .pad [data-op="left"] { order: 1; }
+    .pad [data-op="thrust"] { order: 2; }
+    .pad [data-op="reverse"] { order: 3; }
+    .pad [data-op="right"] { order: 4; }
+    .grid.console-on .radar-box { width: min(100%, 36vh); width: min(100%, 36dvh); }   /* цели и «Пуск» без прокрутки */
+  }
+  @media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+    .pad button { min-height: 54px; }
+    .readout b { font-size: 17px; }
+  }
+{% endblock %}
+{% block body %}
+<div class="app">
+  <header class="bar">
+    <span class="name"><i class="swatch" style="background: {{ post.color }}"></i>{{ post.name }}</span>
+    <span class="badge" id="b-radar">радар</span>
+    <span class="badge" id="b-sound">звук выкл.</span>
+    <span class="badge" id="b-link">связь</span>
+    <a href="{% url 'rg:login' %}">пост</a>
+  </header>
+  <div class="body">
+  <nav class="tabs" id="tabs">
+    <button class="on" data-tab="radar">Радар</button>
+    <button data-tab="cup">ЦУП<span class="mark" id="mark-cup"></span></button>
+    {% if is_station %}
+    <button data-tab="reports">Донесения<span class="mark" id="mark-reports"></span></button>
+    <button data-tab="spectro">Спектрометр</button>
+    <button data-tab="track">Наведение</button>
+    <button data-tab="joint">Интерферометр<span class="mark" id="mark-joint"></span></button>
+    {% endif %}
+  </nav>
+  <main class="grid" id="view-radar">
+    <section class="radar-box">
+      <canvas id="radar" aria-label="Радар"></canvas>
+      <div class="lost" id="lost" hidden>Нет сигнала станции</div>
+    </section>
+    <section class="side">
+      <button class="ticker" id="ticker" type="button"><span class="t-head" id="ticker-head">ЦУП</span><span class="t-text" id="ticker-text">Сообщений нет</span></button>
+      <div class="readout mono{% if is_station %} st{% endif %}">
+        <div><small>X</small><b id="r-x">—</b></div>
+        <div><small>Y</small><b id="r-y">—</b></div>
+        <div><small>Скорость</small><b id="r-speed">—</b></div>
+        <div><small>Курс</small><b id="r-heading">—</b></div>
+        {% if is_station %}<div class="fuel" id="fuel"><small>Топливо</small><b id="r-fuel">—</b><span class="fbar"><i id="fuel-bar"></i></span></div>{% endif %}
+      </div>
+      {% if is_station %}<p class="fuel-why" id="fuel-why" hidden>Топлива нет: тяга недоступна, станция дрейфует</p>{% endif %}
+      <div class="docked" id="docked" hidden></div>
+
+      {% if is_station %}
+      <div id="drive">
+        <div class="pad">
+          <button class="wide" data-op="thrust">▲ Ускорение</button>
+          <button data-op="left" data-hold="1">◀ Влево</button>
+          <button data-op="right" data-hold="1">Вправо ▶</button>
+          <button class="wide" data-op="reverse">▼ Реверс</button>
+        </div>
+        <p class="dim" style="margin: 6px 0 0; font-size: 13px;">Поворот: держите кнопку. Состыкованные модули идут вместе.</p>
+        <div class="row" style="margin-top: 8px;"><button id="open-console">Служебный доступ</button></div>
+      </div>
+
+      <div class="console panel" id="console" hidden>
+        <h3><span>Ракетная установка</span><span class="mono">ракет: <b id="rockets">0</b></span></h3>
+        <div id="air-box">
+          <ol class="targets" id="targets"></ol>
+          <p class="dim" id="no-targets" hidden>Целей на радаре нет.</p>
+          <div id="launch-box" class="row"><button class="danger" id="launch" disabled>Пуск</button></div>
+          <div id="confirm" hidden>
+            <p class="warn" id="confirm-text"></p>
+            <div class="row"><button class="danger" id="confirm-yes">Подтвердить пуск</button><button id="confirm-no">Отмена</button></div>
+          </div>
+          <div class="row" id="strike-open-box" style="margin-top: 8px;" hidden><button class="danger" id="strike-open">Наземная цель</button></div>
+        </div>
+        <div class="strike-box" id="strike" hidden>
+          <h3>Наземная цель</h3>
+          <div id="st-aim">
+            <p class="step-title" style="margin: 0;">Код сектора — с подписи снимка</p>
+            <div class="codebox mono" id="st-code"></div>
+            <div class="keys" id="st-keys"></div>
+            <div class="row"><button id="st-back">Назад</button><button class="primary" id="st-go" disabled>Навести</button></div>
+          </div>
+          <div id="st-key" hidden>
+            <p style="margin: 0 0 6px;">Сектор <b class="mono" id="st-sector"></b> принят. <span id="st-need-text"></span></p>
+            <div class="row"><button id="st-back2">Отмена</button><button class="danger" id="st-key-btn">Второй ключ</button></div>
+          </div>
+          <div id="st-confirm" hidden>
+            <p class="warn" style="margin: 0 0 6px;">Пуск по наземной цели, сектор <b class="mono" id="st-sector2"></b>?</p>
+            <div class="row"><button class="danger" id="st-fire">Подтвердить пуск</button><button id="st-cancel">Отмена</button></div>
+          </div>
+        </div>
+        <p class="strike-done" id="strike-done" hidden>Пуск произведён. Подтверждения нет</p>
+        <div class="row" style="margin-top: 8px;"><button class="small" id="close-console">Закрыть раздел</button></div>
+      </div>
+      {% endif %}
+
+      <ol class="contacts" id="contacts"></ol>
+    </section>
+  </main>
+  <main class="sci" id="view-cup" hidden>
+    <div class="feed">
+      <div class="cup-down" id="cup-down" hidden></div>
+      <ol class="list" id="cup-list"></ol>
+      <p class="dim hint" id="cup-empty">Сообщений с поверхности пока нет. Новое сообщение звучит коротким сигналом и мигает на вкладке «ЦУП».</p>
+    </div>
+  </main>
+  {% if is_station %}{% include 'rg/post_science.html' %}{% endif %}
+  </div>
+</div>
+
+{% if is_station %}
+<div class="overlay" id="keypad" hidden>
+  <div class="keypad">
+    <p style="margin: 0 0 8px;" id="keypad-title">Код доступа</p>
+    <div class="code" id="code"></div>
+    <div class="keys">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button data-k="del">⌫</button><button data-k="0">0</button><button class="primary" data-k="ok">ОК</button>
+    </div>
+    <div class="row" style="margin-top: 8px;"><button id="keypad-cancel">Отмена</button></div>
+  </div>
+</div>
+{% endif %}
+
+<div class="overlay unlock" id="unlock">
+  <b>{{ post.name }}</b>
+  <span>Коснитесь экрана, чтобы включить пост</span>
+  <span class="dim" style="font-size: 15px;">После касания планшет сможет воспроизводить оповещения</span>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+{% for name in channels %}<audio id="audio-{{ name }}" preload="auto"></audio>{% endfor %}
+<audio id="audio-alarm" preload="none" loop></audio>
+
+<script src="{% static 'rg/radar.js' %}"></script>
+<script src="{% static 'rg/cup.js' %}"></script>
+{% if is_station %}<script src="{% static 'rg/science.js' %}"></script>{% endif %}
+<script>
+(function () {
+  'use strict';
+  var URLS = {
+    state: '{% url "rg:post_state" %}',
+    control: '{% url "rg:post_control" %}',
+    unlock: '{% url "rg:console_unlock" %}',
+    close: '{% url "rg:console_close" %}',
+    launch: '{% url "rg:console_launch" %}',
+    strike: '{% url "rg:console_strike" "op" %}',
+    cup: '{% url "rg:post_cup" "op" %}',
+    science: '{% url "rg:post_science" "op" %}',
+    audio: '{% url "rg:audio" "__file__" %}'          // с Range: длинный звук можно начать с середины
+  };
+  var CSRF = '{{ csrf_token }}';
+  var CHANNELS = [{% for name in channels %}'{{ name }}'{% if not forloop.last %}, {% endif %}{% endfor %}];
+  var IS_STATION = {{ is_station|yesno:"true,false" }};
+  var radar = new RgRadar(document.getElementById('radar'), {colors: {{ colors|safe }}, fps: 10,
+                                                            edge: ['station', 'connector', 'shuttle']});
+  var $ = function (id) { return document.getElementById(id); };
+  // Текст меняется, только если он другой: опрос раз в секунду иначе плодит новые текстовые узлы,
+  // а в фоне (экран погашен, браузер свёрнут) сборка мусора их убирает редко.
+  function txt(el, v) { v = v === null || v === undefined ? '' : String(v); if (el.textContent !== v) el.textContent = v; }
+  var state = null, selected = null, failures = 0, soundOn = false;
+  var known = {}, tab = 'radar', alarmOn = '';
+  var have = {cup: '', docs: ''};    // версии ленты ЦУП и бланков на планшете: неизменное сервер не повторяет
+  var TIMEOUT = 8000;               // запрос дольше — обрыв: без этого зависший fetch останавливает опрос навсегда
+
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text; el.hidden = false;
+    clearTimeout(toast.t); toast.t = setTimeout(function () { el.hidden = true; }, 3500);
+  }
+
+  // fetch с пределом времени на весь ответ, вместе с телом: Wi-Fi пропал посреди запроса —
+  // через TIMEOUT ошибка, а не вечное ожидание. Возвращает {status, ok, json}.
+  function fetchT(url, opts) {
+    var ctl = window.AbortController ? new AbortController() : null, t = null;
+    if (ctl) { opts.signal = ctl.signal; t = setTimeout(function () { ctl.abort(); }, TIMEOUT); }
+    return fetch(url, opts)
+      .then(function (r) { return r.json().then(function (j) { return {status: r.status, ok: r.ok, json: j}; }); })
+      .then(function (res) { clearTimeout(t); return res; }, function (e) { clearTimeout(t); throw e; });
+  }
+
+  function post(url, data) {
+    var body = new URLSearchParams(data || {});
+    return fetchT(url, {method: 'POST', body: body, credentials: 'same-origin',
+                        headers: {'X-CSRFToken': CSRF, 'Accept': 'application/json'}})
+      .then(function (res) {
+        if (!res.ok || !res.json.ok) { toast(res.json.error || 'Ошибка'); return null; }
+        apply(res.json); return res.json;
+      })
+      .catch(function () { toast('Нет связи с сервером'); return null; });
+  }
+
+  function poll() {
+    var q = '?cup=' + encodeURIComponent(have.cup) + '&docs=' + encodeURIComponent(have.docs);
+    fetchT(URLS.state + q, {credentials: 'same-origin', headers: {'Accept': 'application/json'}, cache: 'no-store'})
+      .then(function (res) {
+        if (res.status === 403) { location.reload(); return; }
+        failures = 0; apply(res.json);
+      })
+      .catch(function () { failures += 1; })
+      .then(function () {
+        var b = $('b-link');
+        txt(b, failures > 2 ? 'нет связи' : 'связь');
+        b.className = 'badge ' + (failures > 2 ? 'alert' : 'on');
+        setTimeout(poll, failures > 2 ? 3000 : 1000);
+      });
+  }
+
+  // Список перерисовывается, только если изменился: каждую секунду новые узлы — лишняя работа
+  // слабому планшету, а кнопка, пересозданная между касанием и отпусканием, касание теряет.
+  var drawn = {};
+  function changed(key, data) {
+    var sig = JSON.stringify(data);
+    if (drawn[key] === sig) return false;
+    drawn[key] = sig; return true;
+  }
+
+  function fmtHeading(h) { return ('00' + ((h % 360 + 360) % 360)).slice(-3) + '°'; }
+
+  function apply(s) {
+    state = s;
+    var rd = s.radar;
+    if (s.cup) have.cup = s.cup.rev || '';
+    if (s.science && s.science.docs) have.docs = s.science.docs.rev || '';
+    txt($('b-radar'), s.running ? 'радар: ход' : 'радар: пауза');
+    $('b-radar').className = 'badge ' + (s.running ? 'on' : '');
+    $('lost').hidden = !rd.lost;
+    if (rd.me) {
+      txt($('r-x'), rd.me.x); txt($('r-y'), rd.me.y);
+      txt($('r-speed'), rd.me.speed); txt($('r-heading'), IS_STATION ? fmtHeading(rd.me.heading) : '—');
+    }
+    $('docked').hidden = !rd.docked.length;
+    txt($('docked'), rd.docked.length ? 'Состыковано: ' + rd.docked.join(', ') : '');
+    if (IS_STATION) applyFuel(rd.me);
+    var beyond = rd.beyond || [];
+    radar.set({objects: rd.objects.concat(beyond), range: s.range, heading: IS_STATION && rd.me ? rd.me.heading : null,
+               selected: selected});
+    // Контакты: сначала в обзоре, потом за краем (куда лететь) — всего не больше восьми.
+    var list = $('contacts'), shown = rd.objects.slice(0, 8);
+    shown = shown.concat(beyond.slice(0, Math.max(0, 8 - shown.length)));
+    if (changed('contacts', shown.map(function (o) { return [o.name, o.dist > s.range]; }))) {
+      list.innerHTML = '';
+      shown.forEach(function (o) {
+        var li = document.createElement('li');
+        li.innerHTML = '<span></span><span class="k mono"></span>';
+        if (o.dist > s.range) li.className = 'far';
+        list.appendChild(li);
+      });
+    }
+    shown.forEach(function (o, i) {                   // расстояния меняются каждую секунду — только текст
+      var li = list.children[i];
+      txt(li.firstChild, o.name);
+      txt(li.lastChild, o.dist + ' · ' + fmtHeading(o.bearing));
+    });
+    if (IS_STATION) { applyConsole(s.console); RgScience.apply(s.science); }
+    RgCup.apply(s.cup);
+    applyAudio(s);
+    applyAlarm(s.alarm);
+  }
+
+  // Топливо: полоса и процент; при нуле — тяга недоступна (сервер всё равно не примет команду).
+  function applyFuel(me) {
+    if (!me || me.fuel === undefined) return;
+    var f = Math.max(0, Math.min(100, me.fuel));
+    txt($('r-fuel'), f + '%');
+    var w = f + '%';
+    if ($('fuel-bar').style.width !== w) $('fuel-bar').style.width = w;
+    var cls = 'fuel' + (f <= 0 ? ' empty' : (f < 25 ? ' low' : ''));
+    if ($('fuel').className !== cls) $('fuel').className = cls;
+    $('fuel-why').hidden = f > 0;
+    document.querySelectorAll('.pad button').forEach(function (b) { b.disabled = f <= 0; });
+  }
+
+  // Метеорный поток у станций: «маневровые двигатели» по кругу, пока сервер его присылает.
+  // Свой audio, не канал «все»: оповещение на канале не обрывается и не перезапускается.
+  function applyAlarm(a) {
+    var el = $('audio-alarm'), file = a ? a.file : '';
+    if (file === alarmOn) return;
+    alarmOn = file;
+    if (!file) { el.pause(); el.removeAttribute('src'); el.load(); return; }
+    if (tab !== 'radar') document.querySelector('#tabs button[data-tab="radar"]').classList.add('alert');
+    el.loop = true;
+    el.src = URLS.audio.replace('__file__', file);
+    if (soundOn) el.play().catch(function () {});
+  }
+
+  // --- вкладки: радар и наука -------------------------------------------------------------
+  function show(name) {
+    tab = name;
+    document.querySelectorAll('#tabs button').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.tab === name);
+      if (b.dataset.tab === name && name === 'radar') b.classList.remove('alert');
+    });
+    $('view-radar').hidden = name !== 'radar';
+    (IS_STATION ? ['cup', 'reports', 'spectro', 'track', 'joint'] : ['cup']).forEach(function (n) {
+      $('view-' + n).hidden = n !== name;
+    });
+    if (name === 'radar') radar.resize();
+    if (name === 'cup') RgCup.seen();
+  }
+  document.querySelectorAll('#tabs button').forEach(function (b) {
+    b.addEventListener('click', function () { show(b.dataset.tab); });
+  });
+  RgCup.init({
+    key: 'rg-cup-seen-{{ game.pk }}-{{ post.id }}',
+    url: function (op) { return URLS.cup.replace('/op/', '/' + op + '/'); },
+    post: post, toast: toast, show: show, tab: function () { return tab; },
+    askCode: IS_STATION ? function (title, fn) { askCode(title, fn); } : null,
+    mark: function (n, blink) {
+      txt($('mark-cup'), n || '');
+      document.querySelector('#tabs button[data-tab="cup"]').classList.toggle('alert', blink);
+    }
+  });
+  {% if is_station %}
+  if (IS_STATION) {
+    RgScience.init({
+      cfg: JSON.parse($('science-config').textContent),
+      url: function (op) { return URLS.science.replace('/op/', '/' + op + '/'); },
+      post: post, toast: toast, show: show,
+      badges: function (m) { txt($('mark-reports'), m.reports || ''); txt($('mark-joint'), m.joint || ''); }
+    });
+  }
+  {% endif %}
+
+  // --- звук -------------------------------------------------------------------------------
+  function applyAudio(s) {
+    CHANNELS.forEach(function (name) {
+      var ch = s.audio[name];
+      if (!ch || known[name] === ch.revision) return;
+      var fresh = known[name] !== undefined;
+      known[name] = ch.revision;
+      var el = $('audio-' + name);
+      if (fresh && ch.file && tab !== 'radar') {      // оповещение во время науки или ленты: радар важнее
+        document.querySelector('#tabs button[data-tab="radar"]').classList.add('alert');
+      }
+      if (!ch.file) { el.pause(); el.removeAttribute('src'); el.load(); return; }
+      var offset = Math.max(0, (s.now_ms - ch.started_ms) / 1000);
+      el.loop = !!ch.loop;
+      el.src = URLS.audio.replace('__file__', ch.file);
+      el.onloadedmetadata = function () {
+        var d = el.duration;
+        if (offset > 1.5 && isFinite(d) && d > 0) {
+          if (el.loop) { el.currentTime = offset % d; }
+          else if (offset < d) { el.currentTime = offset; }
+          else { return; }
+        }
+        el.play().catch(function () { setSound(false); });
+      };
+      el.load();
+    });
+  }
+
+  function setSound(on) {
+    soundOn = on;
+    $('b-sound').textContent = on ? 'звук' : 'звук выкл.';
+    $('b-sound').className = 'badge ' + (on ? 'on' : 'alert');
+    $('unlock').hidden = on;
+  }
+
+  // Тишина-WAV: касание «разрешает» воспроизведение каждому audio-элементу (iOS, Android).
+  // Один Blob URL на страницу, а не новый на каждое касание.
+  var silentUrl = null;
+  function silentWav() {
+    if (silentUrl) return silentUrl;
+    var n = 800, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+    function str(o, t) { for (var i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); }
+    str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVE'); str(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    str(36, 'data'); v.setUint32(40, n, true);
+    for (var i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    silentUrl = URL.createObjectURL(new Blob([buf], {type: 'audio/wav'}));
+    return silentUrl;
+  }
+
+  $('unlock').addEventListener('click', function () {
+    if (IS_STATION) RgScience.unlockAudio();
+    RgCup.unlockAudio();
+    var silent = silentWav();
+    var pending = CHANNELS.map(function (name) {
+      var el = $('audio-' + name);
+      var had = el.getAttribute('src');
+      if (had) { return el.play().catch(function () {}); }
+      el.src = silent;
+      return el.play().then(function () { el.pause(); }).catch(function () {});
+    });
+    var alarm = $('audio-alarm');           // и сигнал метеоров: тоже разблокировать касанием
+    if (alarm.getAttribute('src')) {
+      pending.push(alarm.play().catch(function () {}));
+    } else {
+      alarm.src = silent;
+      pending.push(alarm.play().then(function () { alarm.pause(); alarm.removeAttribute('src'); }).catch(function () {}));
+    }
+    Promise.all(pending).then(function () {
+      setSound(true);
+      known = {};                       // переиграть текущие каналы с нужной секунды
+      alarmOn = '';
+      if (state) { applyAudio(state); applyAlarm(state.alarm); }
+    });
+    if (navigator.wakeLock) { navigator.wakeLock.request('screen').catch(function () {}); }
+    if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(function () {});
+    }
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && soundOn && navigator.wakeLock) { navigator.wakeLock.request('screen').catch(function () {}); }
+  });
+
+  // --- управление -------------------------------------------------------------------------
+  if (IS_STATION) {
+    var pending = {op: null, n: 0}, holdTimer = null, flushTimer = null;
+    function flush() {
+      if (!pending.op || !pending.n) return;
+      var data = {op: pending.op, n: pending.n};
+      pending.n = 0;
+      post(URLS.control, data);
+    }
+    function stopHold(btn) {
+      clearInterval(holdTimer); clearInterval(flushTimer); holdTimer = flushTimer = null;
+      if (btn) btn.classList.remove('held');
+      flush(); pending.op = null;
+    }
+    document.querySelectorAll('.pad button').forEach(function (btn) {
+      var op = btn.dataset.op;
+      if (!btn.dataset.hold) {
+        btn.addEventListener('click', function () { post(URLS.control, {op: op, n: 1}); });
+        return;
+      }
+      btn.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        stopHold(null);
+        btn.classList.add('held');
+        pending.op = op; pending.n = 1; flush(); pending.op = op;
+        var started = Date.now();
+        holdTimer = setInterval(function () { if (Date.now() - started > 350) pending.n += 1; }, 80);
+        flushTimer = setInterval(flush, 300);
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) {
+        btn.addEventListener(ev, function () { if (pending.op === op) stopHold(btn); });
+      });
+      btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    });
+
+    // --- консоль ракет ----------------------------------------------------------------------
+    $('open-console').addEventListener('click', function () {
+      if (state && state.console && state.console.open) { applyConsole(state.console); return; }
+      askCode('Код доступа', function (c) { return post(URLS.unlock, {code: c}); });
+    });
+    $('keypad-cancel').addEventListener('click', function () { $('keypad').hidden = true; onCode = null; });
+    document.querySelectorAll('#keypad .keys button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var k = btn.dataset.k;
+        if (k === 'del') { code = code.slice(0, -1); }
+        else if (k === 'ok') {
+          var fn = onCode, c = code;
+          $('keypad').hidden = true; onCode = null; code = '';
+          if (fn) fn(c);
+        }
+        else if (code.length < 8) { code += k; }
+        showCode();
+      });
+    });
+
+    // --- наземная цель (режим консоли, включает мастер) ---------------------------------------
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'clr'].forEach(function (k) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = k === 'del' ? '⌫' : (k === 'clr' ? 'Сброс' : k);
+      b.addEventListener('click', function () {
+        var max = (strikeTpl().match(/#/g) || []).length;
+        if (k === 'del') strike.digits = strike.digits.slice(0, -1);
+        else if (k === 'clr') strike.digits = '';
+        else if (strike.digits.length < max) strike.digits += k;
+        renderStrike();
+      });
+      $('st-keys').appendChild(b);
+    });
+    $('strike-open').addEventListener('click', function () { strikeReset(); strike.mode = true; renderStrike(); });
+    $('st-back').addEventListener('click', function () { strikeReset(); renderStrike(); });
+    $('st-back2').addEventListener('click', function () { strikeReset(); renderStrike(); });
+    $('st-cancel').addEventListener('click', function () { strikeReset(); renderStrike(); });
+    $('st-go').addEventListener('click', function () {
+      post(URLS.strike.replace('/op/', '/aim/'), {digits: strike.digits}).then(function (j) {
+        if (j && j.result) { strike.sector = j.result.sector; }
+        else { strike.digits = ''; }
+        renderStrike();
+      });
+    });
+    $('st-key-btn').addEventListener('click', function () {
+      askCode(strikeNeedsDeputy() ? 'Второй ключ — вводит заместитель командира' : 'Код командира — вводит командир',
+              function (k) { strike.key = k; renderStrike(); });
+    });
+    $('st-fire').addEventListener('click', function () {
+      var data = {digits: strike.digits, key: strike.key};
+      strike.key = '';
+      post(URLS.strike.replace('/op/', '/launch/'), data).then(function (j) {
+        if (j) strikeReset();
+        renderStrike();
+      });
+    });
+    $('close-console').addEventListener('click', function () { selected = null; post(URLS.close); });
+    $('launch').addEventListener('click', function () {
+      var t = currentTarget();
+      if (!t) return;
+      $('confirm-text').textContent = 'Пуск ракеты по цели «' + t.name + '», дальность ' + t.dist + '?';
+      $('launch-box').hidden = true; $('confirm').hidden = false;
+    });
+    $('confirm-no').addEventListener('click', function () { $('confirm').hidden = true; $('launch-box').hidden = false; });
+    $('confirm-yes').addEventListener('click', function () {
+      $('confirm').hidden = true; $('launch-box').hidden = false;
+      var target = selected; selected = null;
+      post(URLS.launch, {target: target}).then(function (j) { if (j) toast('Пуск произведён'); });
+    });
+  }
+
+  // --- наземная цель: состояние формы (кнопки — в блоке станции выше) ------------------------
+  var strike = {mode: false, digits: '', sector: '', key: ''};
+  function strikeTpl() { return state && state.console && state.console.strike ? state.console.strike.code : ''; }
+  // Пуск подтверждает другой ключ: раздел открыли кодом командира — нужен второй ключ замкома, и наоборот.
+  function strikeNeedsDeputy() { return !(state && state.console && state.console.strike && state.console.strike.need === 'commander'); }
+  function strikeFill() {
+    var tpl = strikeTpl(), i = 0, out = '';
+    for (var n = 0; n < tpl.length; n++) {
+      var ch = tpl.charAt(n);
+      out += ch === '#' ? (i < strike.digits.length ? strike.digits.charAt(i++) : '_') : ch;
+    }
+    return out;
+  }
+  function strikeReset() { strike = {mode: false, digits: '', sector: '', key: ''}; }
+  function renderStrike() {
+    var st = state && state.console && state.console.open ? state.console.strike : null;
+    var done = !!(st && st.done), on = !!(st && st.enabled);
+    if (!on || done) strike.mode = false;
+    $('strike-done').hidden = !done;
+    $('strike-open-box').hidden = !on || done || strike.mode;
+    $('strike').hidden = !strike.mode;
+    $('air-box').hidden = strike.mode;
+    if (!strike.mode) return;
+    var step = strike.key ? 'confirm' : (strike.sector ? 'key' : 'aim');
+    $('st-aim').hidden = step !== 'aim';
+    $('st-key').hidden = step !== 'key';
+    $('st-confirm').hidden = step !== 'confirm';
+    txt($('st-code'), strikeFill());
+    txt($('st-need-text'), strikeNeedsDeputy() ? 'Второй ключ вводит заместитель командира.' : 'Код командира вводит командир.');
+    txt($('st-key-btn'), strikeNeedsDeputy() ? 'Второй ключ' : 'Код командира');
+    $('st-go').disabled = strike.digits.length !== (strikeTpl().match(/#/g) || []).length;
+    txt($('st-sector'), strike.sector);
+    txt($('st-sector2'), strike.sector);
+  }
+  // Цифровая клавиатура поверх экрана: код консоли, код шифровки, второй ключ. Цифры на экране скрыты.
+  var code = '', onCode = null;
+  function showCode() { $('code').textContent = code.replace(/./g, '•'); }
+  function askCode(title, fn) {
+    code = ''; onCode = fn; showCode();
+    $('keypad-title').textContent = title;
+    $('keypad').hidden = false;
+  }
+
+  function currentTarget() {
+    if (!state || !state.console || !state.console.targets) return null;
+    return state.console.targets.filter(function (t) { return t.id === selected; })[0] || null;
+  }
+
+  function applyConsole(c) {
+    var open = !!(c && c.open);
+    $('console').hidden = !open;
+    $('drive').hidden = open;
+    if ($('view-radar').classList.contains('console-on') !== open) {
+      $('view-radar').classList.toggle('console-on', open);
+      radar.resize();
+    }
+    if (!open) { selected = null; $('confirm').hidden = true; $('launch-box').hidden = false; strikeReset(); drawn.targets = null; return; }
+    renderStrike();
+    txt($('rockets'), c.rockets);
+    if (selected && !currentTarget()) { selected = null; $('confirm').hidden = true; $('launch-box').hidden = false; }
+    var list = $('targets'), targets = c.targets || [];
+    if (changed('targets', targets.map(function (t) { return [t.id, t.name]; }))) {
+      list.innerHTML = '';
+      targets.forEach(function (t) {
+        var li = document.createElement('li'), b = document.createElement('button');
+        b.innerHTML = '<span></span><span class="mono"></span>';
+        b.firstChild.textContent = t.name;
+        b.dataset.id = t.id;
+        b.addEventListener('click', function () { selected = t.id; applyConsole(state.console); radar.set({selected: selected}); });
+        li.appendChild(b); list.appendChild(li);
+      });
+    }
+    targets.forEach(function (t, i) {                 // дальность и пеленг — только текст, кнопки остаются
+      var b = list.children[i].firstChild;
+      txt(b.lastChild, t.dist + ' · ' + fmtHeading(t.bearing));
+      b.classList.toggle('sel', t.id === selected);
+    });
+    $('no-targets').hidden = !!(c.targets && c.targets.length);
+    $('launch').disabled = !selected || c.rockets < 1;
+  }
+
+  setSound(false);
+  poll();
+})();
+</script>
+{% endblock %}

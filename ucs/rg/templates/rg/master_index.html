@@ -1,0 +1,29 @@
+{% extends 'rg/base.html' %}
+{% block title %}Пульт — Родиния и Гагарин{% endblock %}
+{% block style %}
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; }
+  form.new { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 20px; }
+  form.new input { flex: 1; min-width: 200px; }
+  ul { list-style: none; padding: 0; display: grid; gap: 8px; }
+  li a { display: flex; justify-content: space-between; gap: 8px; padding: 14px; background: var(--panel);
+         border: 1px solid var(--line-strong); border-radius: 12px; text-decoration: none; color: var(--ink); }
+{% endblock %}
+{% block body %}
+<main>
+  <h1>Пульт мастера · Родиния и Гагарин</h1>
+  <form class="new" method="post">
+    {% csrf_token %}
+    <input name="title" placeholder="Название сеанса, например «Омномкон, 30 ноября»">
+    <button class="primary" type="submit">Создать сеанс</button>
+  </form>
+  <ul>
+    {% for g in games %}
+    <li><a href="{% url 'rg:master_game' g.pk %}"><span>{{ g.title }}</span><span class="dim">{{ g.created_at|date:"d.m.Y H:i" }}</span></a></li>
+    {% empty %}
+    <li class="dim">Сеансов нет.</li>
+    {% endfor %}
+  </ul>
+  <p class="dim">Планшеты постов: <a href="{% url 'rg:login' %}">{{ request.scheme }}://{{ request.get_host }}{% url 'rg:login' %}</a></p>
+</main>
+{% endblock %}

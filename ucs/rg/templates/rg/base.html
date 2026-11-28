@@ -1,0 +1,67 @@
+{% load static %}<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b0a">
+<meta name="mobile-web-app-capable" content="yes">
+<title>{% block title %}Родиния и Гагарин{% endblock %}</title>
+<style>
+  :root {
+    --bg: #070b0a;
+    --panel: #0e1513;
+    --panel-2: #14201c;
+    --ink: #cfe3d6;
+    --dim: #7f978a;
+    --line: #1f2f29;
+    --line-strong: #3c5a4d;
+    --radar: #3fd28b;
+    --accent: #7fe0ae;
+    --warn: #e0604f;
+    --warn-ink: #ff9a8c;
+    --amber: #e6b84f;
+    --touch: 56px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; height: 100%; }
+  body {
+    margin: 0; min-height: 100%;
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.4 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+  }
+  a { color: var(--accent); }
+  button, a, label { touch-action: manipulation; -webkit-tap-highlight-color: rgba(63,210,139,.25); }
+  .mono, .readout, code { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
+  button, .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: var(--touch); padding: 8px 14px;
+    background: var(--panel-2); color: var(--ink);
+    border: 1px solid var(--line-strong); border-radius: 10px;
+    font: inherit; font-weight: 600; text-decoration: none; cursor: pointer;
+    user-select: none; -webkit-user-select: none;
+  }
+  button:active, .btn:active, button.held { background: #1f3a2f; border-color: var(--radar); }
+  button:disabled { opacity: .45; }
+  button.primary { background: #17402d; border-color: var(--radar); color: #e9fff2; }
+  button.danger { background: #4a1712; border-color: var(--warn); color: #ffe9e6; }
+  button.small { min-height: 40px; padding: 4px 10px; font-weight: 500; }
+  input, select {
+    min-height: var(--touch); padding: 8px 12px; font: inherit;
+    background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 10px;
+  }
+  .dim { color: var(--dim); }
+  .warn { color: var(--warn-ink); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong);
+           font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .badge.on { color: var(--accent); border-color: var(--radar); }
+  .badge.alert { color: var(--warn-ink); border-color: var(--warn); }
+  [hidden] { display: none !important; }
+  {% block style %}{% endblock %}
+</style>
+</head>
+<body>
+{% block body %}{% endblock %}
+</body>
+</html>
