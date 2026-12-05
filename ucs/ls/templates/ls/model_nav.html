@@ -38,7 +38,7 @@
       gap: 0 16px; align-items: start; }
     .navlayout .navside { grid-column: 1; grid-row: 1; }
     .navlayout #answer-form { grid-column: 1; grid-row: 2; }
-    .navlayout .navwrap { grid-column: 2; grid-row: 1 / span 2; width: min(640px, calc((100vh - 130px) * 0.74)); max-width: none; }
+    .navlayout .navwrap { grid-column: 2; grid-row: 1 / span 2; width: calc((100vh - 130px) * 0.74); max-width: 640px; }
   }
 {% endblock %}
 {% block task %}

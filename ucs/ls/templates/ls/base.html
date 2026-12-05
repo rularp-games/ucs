@@ -217,6 +217,83 @@
   hints();
   window.addEventListener('resize', hints);
 })();
+(function () {
+  // Выбранный вариант помечается классом is-checked: Chrome 70 на планшетах не знает :has().
+  function syncChecked() {
+    document.querySelectorAll('label').forEach(function (l) {
+      var box = l.querySelector('input[type=radio], input[type=checkbox]');
+      if (box) l.classList.toggle('is-checked', box.checked);
+    });
+  }
+  function later() { setTimeout(syncChecked, 0); }
+  ['change', 'click', 'reset'].forEach(function (e) { document.addEventListener(e, later, true); });
+  window.addEventListener('load', syncChecked);
+  window.lsSyncChecked = syncChecked;
+  syncChecked();
+})();
+(function () {
+  // Chrome до 84 не применяет gap у flex: промежутки заменяются полями справа и снизу у элементов.
+  var probe = document.createElement('div');
+  probe.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
+  probe.appendChild(document.createElement('div'));
+  probe.appendChild(document.createElement('div'));
+  document.body.appendChild(probe);
+  var supported = probe.scrollHeight === 1;
+  document.body.removeChild(probe);
+  if (supported) return;
+
+  var done = [], timer = 0;
+  function px(v) { return parseFloat(v) || 0; }
+  function set(el, prop, v) {
+    if (!v || px(getComputedStyle(el)[prop])) return;  // своё поле элемента не трогаем
+    done.push([el, prop, el.style[prop]]);
+    el.style[prop] = v + 'px';
+  }
+  function fix() {
+    timer = 0;
+    done.forEach(function (d) { d[0].style[d[1]] = d[2]; });
+    done = [];
+    var all = document.body.getElementsByTagName('*');
+    for (var i = 0; i < all.length; i++) {
+      var box = all[i], cs = getComputedStyle(box);
+      if (cs.display !== 'flex' && cs.display !== 'inline-flex') continue;
+      var cg = px(cs.columnGap), rg = px(cs.rowGap);
+      if (!cg && !rg) continue;
+      // Голый текст — тоже элемент ряда: поле получает соседний тег (перед текстом или после него).
+      var items = [], kids = [];
+      for (var k = box.firstChild; k; k = k.nextSibling) {
+        if (k.nodeType === 3) {
+          if (k.nodeValue.trim()) items.push(k);
+          continue;
+        }
+        if (k.nodeType !== 1) continue;
+        var ks = getComputedStyle(k);
+        if (ks.display !== 'none' && ks.position !== 'absolute' && ks.position !== 'fixed') { items.push(k); kids.push(k); }
+      }
+      if (items.length < 2) continue;
+      var j, column = cs.flexDirection.indexOf('column') === 0;
+      for (j = 0; j < items.length - 1; j++) {
+        if (items[j].nodeType === 1) set(items[j], column ? 'marginBottom' : 'marginRight', column ? rg : cg);
+        else if (items[j + 1].nodeType === 1) set(items[j + 1], column ? 'marginTop' : 'marginLeft', column ? rg : cg);
+      }
+      if (column || !rg || cs.flexWrap === 'nowrap' || kids.length < 2) continue;
+      // Новый ряд начинается там, где элемент стоит не правее предыдущего; последнему ряду поле снизу не нужно.
+      var last = 0, prev = kids[0].getBoundingClientRect().left;
+      for (j = 1; j < kids.length; j++) {
+        var left = kids[j].getBoundingClientRect().left;
+        if (left <= prev) last = j;
+        prev = left;
+      }
+      for (j = 0; j < last; j++) set(kids[j], 'marginBottom', rg);
+    }
+  }
+  function schedule() { if (!timer) timer = setTimeout(fix, 150); }
+  fix();
+  window.addEventListener('load', schedule);
+  window.addEventListener('resize', schedule);
+  new MutationObserver(schedule).observe(document.body,
+    { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
+})();
 </script>
 {% block livescript %}{% if player %}
 <script>

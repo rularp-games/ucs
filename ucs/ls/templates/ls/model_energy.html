@@ -18,19 +18,20 @@
   .lv { display: grid; grid-template-columns: repeat(4, minmax(48px, 1fr)); gap: 6px; }
   .lv label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 48px;
     border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; font: 600 18px ui-monospace, monospace; }
-  .lv input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
-  .lv label:has(input:checked) { border-color: var(--accent); background: #17314a; color: #e4f1fb; }
+  .lv input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+  .lv label.is-checked { border-color: var(--accent); background: #17314a; color: #e4f1fb; }
   .lv label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .totals { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 16px;
     font: 15px ui-monospace, monospace; border-color: var(--accent); box-shadow: 0 -6px 12px rgba(0,0,0,.45); }
   .totals b { font-size: 17px; }
   .totals .bad { color: var(--warn-ink); }
   .totals .good { color: var(--ok); }
-  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; margin-bottom: 12px; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; margin-bottom: 12px; }
   .opt { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 12px; min-height: 56px; cursor: pointer;
     background: var(--panel); border: 1px solid var(--line-strong); border-radius: 4px; }
-  .opt input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
-  .opt:has(input:checked) { border-color: var(--accent); background: #12263a; }
+  .opt input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+  .opt.is-checked { border-color: var(--accent); background: #12263a; }
   .opt:has(input:focus-visible) { outline: 2px solid var(--accent); }
   .opt .levels { font: 14px ui-monospace, monospace; }
   .opt .sum { font: 14px ui-monospace, monospace; color: var(--dim); }
