@@ -22,6 +22,7 @@ urlpatterns = [
     path('master/help/', views.master_help, name='master_help'),
     path('master/<int:game_id>/', views.master_game, name='master_game'),
     path('master/<int:game_id>/action/', views.master_action, name='master_action'),
+    path('master/<int:game_id>/live/', views.master_live, name='master_live'),
     path('master/<int:game_id>/player/<int:player_id>/', views.master_player, name='master_player'),
     path('master/<int:game_id>/materials/', views.master_materials_view, name='master_materials'),
     path('master/<int:game_id>/player/<int:player_id>/role/', views.master_role, name='master_role'),

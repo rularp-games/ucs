@@ -23,6 +23,12 @@
   .roster-pick .rank { min-width: 2.5ch; text-align: right; color: var(--dim); }
   .exits { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
   .exits .none { color: var(--warn-ink); }
+  .countdown { font: 600 18px ui-monospace, monospace; }
+  .countdown.late { color: var(--warn-ink); }
+  .stale { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; justify-content: space-between;
+           margin: 10px 0; border-color: #b39a58; }
+  .stale[hidden] { display: none; }
+  .live-off { color: var(--warn-ink); font: 13px ui-monospace, monospace; }
 {% endblock %}
 {% block content %}
 <div class="row">
@@ -31,15 +37,18 @@
   <a class="btn" href="{% url 'ls:master_finale' game.pk %}">Пульт финала</a>
   <a class="btn" href="">Обновить</a>
 </div>
+<div class="panel stale" id="stale" hidden><span>Панель устарела: был вызов, возврат, пауза или другое изменение.</span>
+  <a class="btn primary" href="">Обновить</a></div>
 
 <div class="panel clock" style="margin-top:14px">
   <div class="row">
-    <span>Игровое время: <span class="now">{{ minutes }}</span></span>
+    <span>Игровое время: <span class="now" id="clock">{{ minutes }}</span></span>
     {% if game.is_paused %}<span class="paused">ПАУЗА — часы стоят</span>{% endif %}
     <span class="dim mono">сдвиг {{ offset_minutes }} мин</span>
+    <span class="live-off" id="live-off" hidden>нет связи с сервером — данные могут быть старыми</span>
   </div>
-  <div class="mono">Этап {{ stage }} «{{ stage_title }}» <span class="dim">· потолок синхронизации {{ stage_cap }}%</span></div>
-  <div class="mono">Блок: {{ timeline }} · финал: {{ finale_phase }}</div>
+  <div class="mono" id="stage-line">Этап {{ stage }} «{{ stage_title }}» <span class="dim">· потолок синхронизации {{ stage_cap }}%</span></div>
+  <div class="mono" id="block-line">Блок: {{ timeline }} · финал: {{ finale_phase }}</div>
   <div class="clock-actions">
     {% if not game.is_started %}
     <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Начать сеанс? Часы пойдут для всего зала.');">
@@ -76,8 +85,9 @@
 
 <h2>Темнота</h2>
 {% with ng=dark_schedule|next_group %}{% if ng %}
-<div class="panel nextgroup">
-  <div class="mono dim">Следующая группа · № {{ ng.no }} · вызов {{ ng.at }} · возврат {{ ng.back }}{% if ng.due %} · <span class="warn-text">пора</span>{% endif %}</div>
+<div class="panel nextgroup" id="nextgroup" data-no="{{ ng.no }}">
+  <div class="mono dim">Следующая группа · № {{ ng.no }} · вызов {{ ng.at }} · возврат {{ ng.back }}</div>
+  <div class="countdown{% if ng.due %} late{% endif %}" id="ng-count">{% if ng.due %}пора{% endif %}</div>
   <div class="voice">«{{ ng.callsigns|join:". " }}. Потеряно соединение со спутниками.»</div>
   <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}
     <input type="hidden" name="op" value="dark_group"><input type="hidden" name="group" value="{{ ng.no }}">
@@ -89,7 +99,7 @@
   <table>
     <tr><th>Вызов</th><th>Группа</th><th>Возврат</th></tr>
     {% for d in dark_entries %}
-    <tr id="dark-{{ d.pk }}"{% if d.needs_return %} class="away{% if d.overdue %} overdue{% endif %}"{% endif %}><td class="mono">{{ d.created_at|date:"H:i:s" }}</td>
+    <tr id="dark-{{ d.pk }}"{% if d.needs_return %} class="away{% if d.overdue %} overdue{% endif %}"{% endif %}><td class="mono">{{ d.created_at|date:"H:i:s" }}{% if d.needs_return %}<br><span class="dim" data-away="{{ d.pk }}"></span>{% endif %}</td>
       <td>{% if d.group_no %}№ {{ d.group_no }}: {% endif %}{% for p in d.players_list %}{{ p.callsign }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
       <td>{% if not d.needs_return %}<span class="dim">вернулась {{ d.returned_at|date:"H:i:s" }}</span>{% else %}{% if d.overdue %}<span class="warn-text">окно прошло</span> {% endif %}
         <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Группа фактически вернулась на посты?');">{% csrf_token %}
@@ -106,7 +116,7 @@
   <table>
     <tr><th>№</th><th>Вызов</th><th>Возврат</th><th>Позывные</th><th></th></tr>
     {% for g in dark_schedule %}
-    <tr{% if g.due %} style="background:#2a2412"{% endif %}><td class="mono">{{ g.no }}</td><td class="mono">{{ g.at }}</td><td class="mono">{{ g.back }}</td>
+    <tr id="sched-{{ g.no }}"{% if g.due %} style="background:#2a2412"{% endif %}><td class="mono">{{ g.no }}</td><td class="mono">{{ g.at }}</td><td class="mono">{{ g.back }}</td>
       <td>{{ g.callsigns|join:", "|default:"—" }}</td>
       <td>{% if g.sent %}<span class="dim">отправлена</span>{% elif g.callsigns %}
         <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}
@@ -118,7 +128,7 @@
 </div>
 {% endif %}
 <div class="panel" id="exits">
-  <div class="exits">{% for c in dark_counts %}<span{% if not c.done %} class="none"{% endif %}>{{ c.player.callsign }} <span class="mono">{{ c.done }}/{{ c.planned }}</span></span>{% endfor %}</div>
+  <div class="exits">{% for c in dark_counts %}<span{% if not c.done %} class="none"{% endif %} data-exits="{{ c.player.pk }}">{{ c.player.callsign }} <span class="mono"><span class="n">{{ c.done }}</span>/{{ c.planned }}</span></span>{% endfor %}</div>
   <p style="margin:8px 0 0">Ещё не выходили: {% for p in not_yet %}<strong>{{ p.callsign }}</strong>{% if not forloop.last %}, {% endif %}{% empty %}<span class="dim">все уже были в темноте</span>{% endfor %}.</p>
   <p class="dim" style="font-size:13px;margin:4px 0 0">Выходы: сколько раз игрок уже был вызван (по расписанию и вручную) / сколько у него по расписанию.</p>
 </div>
@@ -167,7 +177,7 @@
         {% csrf_token %}<input type="hidden" name="player" value="{{ p.pk }}">
         <span class="cellv">
           <button class="small" name="op" value="sync:{{ c.key }}:-25" aria-label="{{ c.title }} −25">&minus;</button>
-          <span class="v mono {{ c.mode }}">{{ c.value }}</span>
+          <span class="v mono {{ c.mode }}" data-sync="{{ p.pk }}:{{ c.key }}">{{ c.value }}</span>
           <button class="small" name="op" value="sync:{{ c.key }}:25" aria-label="{{ c.title }} +25">+</button>
         </span>
       </form>
@@ -180,11 +190,11 @@
     <td>
       <form method="post" action="{% url 'ls:master_action' game.pk %}">
         {% csrf_token %}<input type="hidden" name="player" value="{{ p.pk }}">
-        <span class="cellv"><button class="small" name="op" value="cards:-1" aria-label="ошибочные допуски {{ p.callsign }} −1">&minus;</button><span class="v mono">{{ p.cards }}</span><button class="small" name="op" value="cards:1" aria-label="ошибочные допуски {{ p.callsign }} +1">+</button></span>
+        <span class="cellv"><button class="small" name="op" value="cards:-1" aria-label="ошибочные допуски {{ p.callsign }} −1">&minus;</button><span class="v mono" data-cards="{{ p.pk }}">{{ p.cards }}</span><button class="small" name="op" value="cards:1" aria-label="ошибочные допуски {{ p.callsign }} +1">+</button></span>
       </form>
     </td>
-    <td>{{ p.purchase_count }}</td>
-    <td>{{ p.archive_count }}</td>
+    <td data-purchases="{{ p.pk }}">{{ p.purchase_count }}</td>
+    <td data-archive="{{ p.pk }}">{{ p.archive_count }}</td>
   </tr>
   {% endfor %}
 </table>
@@ -196,13 +206,123 @@
     <th>Фантом отмечен</th><th>Фантом пропущен</th><th>Отказов</th><th>Ошибочных допусков</th></tr>
   {% for p in players %}
   <tr><td><a href="{% url 'ls:master_player' game.pk p.pk %}">{{ p.callsign }}</a></td>
-    <td class="mono">{{ p.debrief.civilian_hits }}</td><td class="mono">{{ p.debrief.civilian_refused }}</td>
-    <td class="mono">{{ p.debrief.phantom_marked }}</td><td class="mono">{{ p.debrief.phantom_missed }}</td>
-    <td class="mono">{{ p.debrief.refusals }}</td><td class="mono">{{ p.debrief.cards }}</td></tr>
+    <td class="mono" data-debrief="{{ p.pk }}:civilian_hits">{{ p.debrief.civilian_hits }}</td><td class="mono" data-debrief="{{ p.pk }}:civilian_refused">{{ p.debrief.civilian_refused }}</td>
+    <td class="mono" data-debrief="{{ p.pk }}:phantom_marked">{{ p.debrief.phantom_marked }}</td><td class="mono" data-debrief="{{ p.pk }}:phantom_missed">{{ p.debrief.phantom_missed }}</td>
+    <td class="mono" data-debrief="{{ p.pk }}:refusals">{{ p.debrief.refusals }}</td><td class="mono" data-debrief="{{ p.pk }}:cards">{{ p.debrief.cards }}</td></tr>
   {% endfor %}
 </table>
 </div>
 <p class="dim" style="font-size:13px">Подробно по каждой задаче — в карточке игрока (по позывному). Этап — общий для зала по игровому времени: 1 «Привыкание» до 45-й минуты, 2 «Сбои» до 75-й, 3 «Готовность».</p>
 
 <p class="dim" style="font-size:13px">Пол можно менять в любой момент: род подставляется при каждом показе, поэтому уже выданные фрагменты, досье и записи архива у всех игроков сразу показываются в новом роде.</p>
+<p class="dim" style="font-size:13px">Панель обновляется сама: часы и отсчёты — каждую секунду, данные — раз в две секунды. После вызова, возврата, паузы, сдвига часов или шага финала страница перезагружается на том же месте, если вы ничего не вводите; иначе сверху появляется кнопка «Обновить».</p>
+
+<script>
+(function () {
+  'use strict';
+  var URL_LIVE = '{% url "ls:master_live" game.pk %}';
+  var MARK = '{{ mark }}';
+  var SCROLL_KEY = 'ls-master-scroll-{{ game.pk }}';
+  var live = null, fetchedAt = 0, failures = 0, dirty = false;
+  var $ = function (id) { return document.getElementById(id); };
+  function txt(el, v) { if (el && el.textContent !== String(v)) el.textContent = v; }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function hms(min) {                         // игровые минуты → Ч:ММ:СС
+    var neg = min < 0, s = Math.floor(Math.abs(min) * 60);
+    return (neg ? '-' : '') + Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) + ':' + two(s % 60);
+  }
+  function ms(sec) { sec = Math.max(0, Math.floor(sec)); return Math.floor(sec / 60) + ':' + two(sec % 60); }
+
+  try {                                        // вернуть прокрутку после автоматической перезагрузки
+    var y = sessionStorage.getItem(SCROLL_KEY);
+    if (y !== null) { sessionStorage.removeItem(SCROLL_KEY); window.scrollTo(0, +y); }
+  } catch (e) {}
+
+  // Мастер что-то вводит: перезагрузка съела бы отметки и открытые формы.
+  document.addEventListener('change', function (e) { if (e.target.closest('form')) dirty = true; });
+  function busy() {
+    var a = document.activeElement;
+    if (dirty) return true;
+    if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return true;
+    return !!document.querySelector('details[open] input:checked');
+  }
+
+  function nowMin() {                          // игровое время сейчас по последнему ответу
+    if (!live || live.minutes === null) return null;
+    return live.paused ? live.minutes : live.minutes + (Date.now() - fetchedAt) / 60000;
+  }
+
+  function tick() {
+    if (!live) return;
+    var m = nowMin();
+    txt($('clock'), m === null ? 'не начата' : hms(m));
+    var ng = $('nextgroup'), cnt = $('ng-count');
+    if (ng && cnt && live.next && String(live.next.no) === ng.dataset.no && m !== null) {
+      var left = (live.next.at_min - m) * 60;
+      txt(cnt, left > 0 ? 'вызов через ' + ms(left) : 'пора · опоздание ' + ms(-left));
+      cnt.classList.toggle('late', left <= 0);
+    }
+    (live.schedule || []).forEach(function (g) {
+      var tr = $('sched-' + g.no);
+      if (tr) tr.style.background = (!g.sent && m !== null && m >= g.at_min) ? '#2a2412' : '';
+    });
+    var serverNow = live.now_ms + (Date.now() - fetchedAt);
+    (live.away || []).forEach(function (a) {
+      var since = (serverNow - a.since_ms) / 1000;
+      txt(document.querySelector('[data-away="' + a.id + '"]'), 'в темноте ' + ms(since));
+      var tr = $('dark-' + a.id);
+      if (tr) tr.classList.toggle('overdue', serverNow - a.since_ms >= live.window_ms);
+    });
+  }
+
+  function apply(d) {
+    live = d; fetchedAt = Date.now();
+    if (d.mark !== MARK) {
+      if (busy()) { $('stale').hidden = false; }
+      else {
+        try { sessionStorage.setItem(SCROLL_KEY, String(window.scrollY)); } catch (e) {}
+        location.reload(); return;
+      }
+    }
+    var stage = $('stage-line');
+    if (stage && stage.firstChild) txt(stage.firstChild, 'Этап ' + d.stage + ' «' + d.stage_title + '» ');
+    txt($('block-line'), 'Блок: ' + d.timeline + ' · финал: ' + d.finale);
+    d.players.forEach(function (p) {
+      Object.keys(p.sync).forEach(function (k) {
+        var el = document.querySelector('[data-sync="' + p.id + ':' + k + '"]');
+        if (!el) return;
+        txt(el, p.sync[k][0]);
+        var cls = 'v mono ' + p.sync[k][1];
+        if (el.className !== cls) el.className = cls;
+      });
+      txt(document.querySelector('[data-cards="' + p.id + '"]'), p.cards);
+      txt(document.querySelector('[data-purchases="' + p.id + '"]'), p.purchases);
+      txt(document.querySelector('[data-archive="' + p.id + '"]'), p.archive);
+      var ex = document.querySelector('[data-exits="' + p.id + '"]');
+      if (ex) { txt(ex.querySelector('.n'), p.exits); ex.classList.toggle('none', !p.exits); }
+      Object.keys(p.debrief).forEach(function (k) {
+        txt(document.querySelector('[data-debrief="' + p.id + ':' + k + '"]'), p.debrief[k]);
+      });
+    });
+    tick();
+  }
+
+  function poll() {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
+    fetch(URL_LIVE, {credentials: 'same-origin', cache: 'no-store', headers: {'Accept': 'application/json'},
+                     signal: ctl ? ctl.signal : undefined})
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) { failures = 0; apply(d); })
+      .catch(function () { failures += 1; })
+      .then(function () {
+        clearTimeout(t);
+        $('live-off').hidden = failures < 3;
+        setTimeout(poll, 2000);
+      });
+  }
+  setInterval(tick, 1000);
+  poll();
+})();
+</script>
 {% endblock %}

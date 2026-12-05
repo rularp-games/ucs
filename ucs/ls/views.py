@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 import time
 from datetime import timedelta
@@ -931,16 +932,12 @@ def _dark_entries(game: Game, content, now=None) -> list:
     return entries
 
 
-@staff_member_required
-def master_game(request, game_id):
-    game = get_object_or_404(Game, pk=game_id)
-    minutes = game.game_minutes()
-    stage = engine.stage(minutes)
+def _master_players(game: Game, content, minutes: float | None) -> list[Player]:
+    """Игроки для таблиц панели мастера: синхронизация с режимами, счётчики, дебриф."""
     players = list(game.players.annotate(
         purchase_count=Count('purchases', distinct=True),
         archive_count=Count('archive_opens', distinct=True),
     ))
-    content = get_content(game.content_name)
     debrief = services.debrief(game)
     for p in players:
         p.character_name = _character_name(content, p)
@@ -950,6 +947,26 @@ def master_game(request, game_id):
              'mode': services.param_mode(p, key, minutes)}
             for key in engine.PARAMS
         ]
+    return players
+
+
+def _master_mark(game: Game, fin, players: list[Player]) -> str:
+    """Метка того, что меняет разметку панели: часы, состав, вызовы и возвраты, финал, пол и допуски.
+    Числа в таблицах игроков в неё не входят: они обновляются на месте."""
+    entries = tuple(game.dark_entries.values_list('pk', 'returned_at', 'group_no'))
+    people = tuple((p.pk, p.callsign, p.gender, p.fire_granted) for p in players)
+    raw = repr((game.started_at, game.paused_at, game.clock_offset_seconds, game.dark_schedule,
+                fin.phase, entries, people))
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+@staff_member_required
+def master_game(request, game_id):
+    game = get_object_or_404(Game, pk=game_id)
+    minutes = game.game_minutes()
+    stage = engine.stage(minutes)
+    content = get_content(game.content_name)
+    players = _master_players(game, content, minutes)
     fin = services.finale_of(game)
     roster_open = not game.is_started and not game.dark_entries.exists() and fin.phase == 'closed'
     counts = _dark_counts(game, players)
@@ -971,6 +988,56 @@ def master_game(request, game_id):
         'roster_rows': _roster_choices(content, {p.character_id for p in players}) if roster_open else [],
         'roster_min': ROSTER_MIN,
         'roster_max': len(content.characters),
+        'mark': _master_mark(game, fin, players),
+        'dark_window': content.schedule.dark_window,
+    })
+
+
+@staff_member_required
+@require_GET
+@never_cache
+def master_live(request, game_id):
+    """Опрос панели мастера раз в пару секунд: часы, следующая группа, кто в темноте, числа игроков.
+
+    Часы и обратные отсчёты страница досчитывает сама между ответами. `mark` меняется, когда нужна
+    новая разметка (вызов, возврат, пауза, сдвиг часов, шаг финала, состав), — тогда страница
+    перезагружается, если мастер ничего не вводит."""
+    game = get_object_or_404(Game, pk=game_id)
+    now = timezone.now()
+    minutes = game.game_minutes(now)
+    content = get_content(game.content_name)
+    players = _master_players(game, content, minutes)
+    fin = services.finale_of(game)
+    stage = engine.stage(minutes)
+    rows = _dark_schedule(game, minutes)
+    sched = {g.no: g for g in services.dark_schedule(game)}
+    nxt = next((g for g in rows if not g['sent'] and g['callsigns']), None)
+    window = timedelta(minutes=content.schedule.dark_window)
+    away = [{'id': e.pk, 'since_ms': int(e.created_at.timestamp() * 1000),
+             'overdue': e.created_at <= now - window}
+            for e in game.dark_entries.filter(returned_at=None)]
+    counts = {c['player'].pk: c['done'] for c in _dark_counts(game, players)}
+    return JsonResponse({
+        'now_ms': int(now.timestamp() * 1000),
+        'started': game.is_started,
+        'paused': game.is_paused,
+        'minutes': minutes,
+        'stage': stage,
+        'stage_title': engine.STAGE_TITLES[stage],
+        'stage_cap': engine.stage_cap(stage),
+        'timeline': timeline_title(minutes, content.schedule),
+        'finale': fin.get_phase_display(),
+        'next': {**nxt, 'at_min': sched[nxt['no']].at, 'back_min': sched[nxt['no']].back} if nxt else None,
+        'schedule': [{'no': g['no'], 'at_min': sched[g['no']].at, 'sent': g['sent']} for g in rows],
+        'window_ms': int(window.total_seconds() * 1000),
+        'away': away,
+        'players': [{
+            'id': p.pk,
+            'sync': {c['key']: [c['value'], c['mode']] for c in p.sync_cells},
+            'cards': p.cards, 'purchases': p.purchase_count, 'archive': p.archive_count,
+            'exits': counts.get(p.pk, 0), 'debrief': p.debrief,
+        } for p in players],
+        'mark': _master_mark(game, fin, players),
     })
 
 
