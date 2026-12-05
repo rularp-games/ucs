@@ -334,9 +334,11 @@ def _science_op(request, op):
     game, station, data = request.rg_game, request.rg_post, request.POST
     if op == 'report':
         replaces = data.get('replaces') or None
+        counts = {key[2:]: value for key, value in data.items() if key.startswith('c_')}
         report = services.create_report(game, station, data.get('kind', ''), data.get('key', ''),
                                          data.get('conclusion', ''), data.get('value'), data.get('signer', ''),
-                                         replaces=int(replaces) if replaces and replaces.isdigit() else None)
+                                         replaces=int(replaces) if replaces and replaces.isdigit() else None,
+                                         counts=counts)
         return {'id': report.pk}
     if op == 'withdraw':
         services.withdraw_report(game, station, data.get('id', ''))
@@ -466,6 +468,8 @@ def _run_op(game, op, request):
         services.play(game, key, channel or None)
     elif kind == 'stop':
         services.stop(game, value or 'all')
+    elif kind == 'radio':
+        services.set_radio(game, value)
     elif kind == 'obj':
         oid, _, cmd = value.partition(':')
         if cmd == 'remove':
@@ -521,6 +525,13 @@ def _run_op(game, op, request):
             services.set_spectro(game, None)
         else:
             raise services.ActionError('Неизвестная команда спектрометра')
+    elif kind == 'types':
+        if value == 'save':
+            services.set_sample_types(game, request.POST.get('data', ''))
+        elif value == 'reset':
+            services.set_sample_types(game, None)
+        else:
+            raise services.ActionError('Неизвестная команда типов образцов')
     elif kind == 'strike':
         if value not in loader.STRIKE_OPS:
             raise services.ActionError('Неизвестная команда наземной цели')

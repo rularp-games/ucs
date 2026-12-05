@@ -82,11 +82,11 @@ class FuelEngineTests(SimpleTestCase):
         self.assertEqual(engine.fuel_of(engine.find(world, 'laurasia')), before)
 
     def test_low_tank_pays_part_and_empty_tank_drifts(self):
-        world = engine.set_fuel(engine.initial_world(POSTS, FUEL), 'gondwana', 2.5)
+        world = engine.set_fuel(engine.initial_world(POSTS, FUEL), 'gondwana', 2.5 * FUEL['thrust'])
         world = engine.control(world, 'gondwana', 'thrust', 5, fuel=FUEL)
         g = engine.find(world, 'gondwana')
         self.assertEqual(g['speed'], 2)
-        self.assertAlmostEqual(engine.fuel_of(g), 0.5)
+        self.assertLess(engine.fuel_of(g), FUEL['thrust'])               # остатка не хватит на ещё одну единицу
         world = engine.set_fuel(world, 'gondwana', 0)
         with self.assertRaisesRegex(engine.EngineError, 'Топлива нет'):
             engine.control(world, 'gondwana', 'left', 1, fuel=FUEL)
@@ -239,7 +239,7 @@ class StartPositionTests(SimpleTestCase):
         self.assertGreater(t4, 300)
         t30, world = autopilot(30)
         self.assertLess(t30, 60)
-        self.assertLess(engine.fuel_of(engine.find(world, 'gondwana')), 70)   # спешка стоит трети бака
+        self.assertLess(engine.fuel_of(engine.find(world, 'gondwana')), FUEL['start'] - 30 * FUEL['thrust'] + 1e-9)  # разгон до 30 оплачен
 
 
 class FuelServiceTests(TestCase):
@@ -433,27 +433,25 @@ class MineralTests(TestCase):
 
     def test_colour_outside_own_table_is_only_colour_and_count(self):
         r = science.reading(SPECTRO, 'gondwana', '02', SPECTRO.samples['02'], 'whole', matched=True)
-        yellow = next(b for b in r['bars'] if b['color'] == 'yellow')
-        self.assertEqual((yellow['name'], yellow['note'], yellow['count']), ('', '', 3))
+        dark_red = next(b for b in r['bars'] if b['color'] == 'dark_red')
+        self.assertEqual((dark_red['name'], dark_red['note'], dark_red['count']), ('', '', 3))
         self.assertEqual(r['notes'], [])
         self.assertEqual(r['verdict'], 'Не определено')
 
     def test_master_edits_minerals_and_tables(self):
         data = loader.minerals_data(SPECTRO)
-        data['minerals']['olivine'] = {'name': 'Оливин, ценный', 'valuable': True, 'note': ''}
-        data['tables']['gondwana']['green'] = 'olivine'
-        data['tables']['laurasia']['red'] = 'hematite'
+        data['minerals']['meyite'] = {'name': 'Мейит, ценный', 'valuable': True, 'note': ''}
+        data['tables']['gondwana']['glow'] = 'meyite'
+        data['tables']['laurasia']['dark_green'] = 'malachite'
         services.set_spectro(self.game, json.dumps(data))
         game = Game.objects.get(pk=self.game.pk)
         sci = services._sci(game)
-        self.assertEqual(science.sample_answer(sci.spectrometer, '03'), 'promising')   # зелёные теперь в таблице
-        r = services.create_report(game, 'gondwana', 'minerals', '03', 'promising', None, 'Командир')
-        self.assertEqual(r.verdict, 'ok')
+        self.assertEqual(science.sample_answer(sci.spectrometer, '03'), 'promising')   # светящиеся теперь в таблице
         reading = self.analyze(self.client_for('laurasia'), '06')['result']
-        self.assertIn('Гематит, железная руда', [b['name'] for b in reading['bars']])
+        self.assertIn('Малахит, медная руда', [b['name'] for b in reading['bars']])
         state = self.client_for('gondwana').get(reverse('rg:post_state')).json()
-        self.assertIn('Оливин, ценный', [t['name'] for t in state['science']['docs']['table']])
-        self.assertNotIn('Торианит', json.dumps(state, ensure_ascii=False))
+        self.assertIn('Мейит, ценный', [t['name'] for t in state['science']['docs']['table']])
+        self.assertNotIn('Киноварь', json.dumps(state['science']['docs']['table'], ensure_ascii=False))
         self.assertTrue(services.master_state(game)['spectro']['custom'])
         services.set_spectro(game, None)
         game = Game.objects.get(pk=self.game.pk)
@@ -462,9 +460,9 @@ class MineralTests(TestCase):
 
     def test_bad_edit_rejected(self):
         data = loader.minerals_data(SPECTRO)
-        for change in (lambda d: d['tables']['gondwana'].update(red='nope'),
-                       lambda d: d['minerals']['quartz'].update(name=''),
-                       lambda d: d['tables']['laurasia'].update(purple='quartz'),
+        for change in (lambda d: d['tables']['gondwana'].update(dark_green='nope'),
+                       lambda d: d['minerals']['basalt'].update(name=''),
+                       lambda d: d['tables']['laurasia'].update(purple='basalt'),
                        lambda d: d['tables'].pop('laurasia')):
             bad = copy.deepcopy(data)
             change(bad)
@@ -480,13 +478,13 @@ class MineralTests(TestCase):
         m.force_login(staff)
         act = reverse('rg:master_action', args=[self.game.pk])
         data = loader.minerals_data(SPECTRO)
-        data['tables']['gondwana'].pop('red')
+        data['tables']['gondwana'].pop('dark_green')
         res = m.post(act, {'op': 'spectro:save', 'data': json.dumps(data)})
         self.assertEqual(res.status_code, 200, res.content)
-        self.assertNotIn('red', res.json()['spectro']['tables']['gondwana'])
+        self.assertNotIn('dark_green', res.json()['spectro']['tables']['gondwana'])
         self.assertEqual(m.post(act, {'op': 'spectro:save', 'data': '[]'}).status_code, 400)
         self.assertEqual(m.post(act, {'op': 'spectro:reset'}).status_code, 200)
-        self.assertIn('red', services.master_state(self.game)['spectro']['tables']['gondwana'])
+        self.assertIn('dark_green', services.master_state(self.game)['spectro']['tables']['gondwana'])
 
 
 class PaperworkTests(TestCase):
@@ -495,14 +493,14 @@ class PaperworkTests(TestCase):
 
     def test_numbers_attachments_and_board_time(self):
         counts = SPECTRO.samples['01']
-        services.analyze(self.game, 'gondwana', '01', {**counts, 'clear': 0}, 'whole')
+        services.analyze(self.game, 'gondwana', '01', {**counts, 'grey': 0}, 'whole')
         a2 = services.analyze(self.game, 'gondwana', '01', counts, 'whole')
         lr = services.analyze(self.game, 'laurasia', '01', counts, 'whole')
         self.assertEqual(a2['doc']['no'], 'СА-Г-002')
         self.assertEqual(lr['doc']['no'], 'СА-Л-001')
         self.assertTrue(a2['doc']['time'].startswith('Т+0:00:'))
         self.assertIn('Исх. №', a2['doc']['out'])
-        services.create_report(self.game, 'gondwana', 'minerals', '01', 'barren', None, 'Инженер')
+        services.create_report(self.game, 'gondwana', 'minerals', '01', 'barren', None, 'Инженер', counts=counts)
         r = services.create_report(self.game, 'gondwana', 'seismic', 'G55B36', 'danger', None, 'Командир')
         state = services.post_state(self.game, 'gondwana')['science']['docs']
         docs = {x['id']: x['doc'] for x in state['reports']}

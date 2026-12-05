@@ -90,10 +90,10 @@ strike:
 # пока метеор в обзоре станции; разом: hekata — при гибели «Гекаты» (аварийный манёвр, автоматически),
 # burn — кнопкой пульта «Топливо: аварийный расход». При нуле тяга и повороты недоступны, станция дрейфует.
 # В связке тратится топливо станции, с поста которой управляют. Мастер управляет без расхода.
-# Разворот на 112° и разгон до 5 на стыковке — около 12–13%; метеорный поток (1–3,5 минуты в обзоре) — 3–8%.
+# Разворот на 112° и разгон до 5 на стыковке — около 6%; метеорный поток (1–3,5 минуты в обзоре) — 3–8%.
 fuel:
   start: 100
-  thrust: 1
+  thrust: 0.1
   turn: 0.05
   meteor: 0.04
   hekata: 40
@@ -175,8 +175,25 @@ sounds:
     file: success_minerals.mp3
     channel: all
 
+# Фоновое радио: часовые плейлисты (новости вперемешку с музыкой) из коробки, Аудио/*.mp3, перекодированы
+# в моно 64 кбит/с. Играет по кругу на своём <audio>, отдельно от каналов: оповещения звучат поверх, и на это
+# время радио приглушается до duck. volume — громкость фона (0–1). files — файл для каждого поста; поста
+# в списке нет — там радио молчит. Включается с начала кнопкой на пульте или действием radio:<key>, radio:off.
+radio:
+  volume: 0.6
+  duck: 0.15
+  programs:
+    - key: peace
+      title: Мирное время
+      files: {gondwana: radio_peace_gondwana.mp3, laurasia: radio_peace_laurasia.mp3}
+    - key: transition
+      title: Переходный период
+      files: {gondwana: radio_transition_gondwana.mp3, laurasia: radio_transition_laurasia.mp3,
+              connector: radio_transition_common.mp3}
+
 # Ход игры для пульта. Действия: scene:<reset|docked|hekata|unknown_rocket|meteors|meteors_clear|veil_clear|undock>,
 # radar:<run|pause>, sound:<key> (канал по умолчанию) или sound:<key>@<канал>, stop:<канал|all>,
+# radio:<программа|off> (фоновое радио, раздел radio; stop его не выключает),
 # science:window (открыть окно связи сейчас), cup:<шаблон> или cup:<шаблон>@<станция> (сообщение ЦУП, раздел cup),
 # link:<down|up> (связь с поверхностью), strike:<on|off> (режим «Наземная цель» на консолях станций),
 # fuel:burn (разовый аварийный расход топлива обеих станций, раздел fuel).
@@ -188,9 +205,9 @@ acts:
         do: ['scene:reset', 'radar:pause', 'link:up', 'strike:off']
   - title: Первый акт — стыковка
     steps:
-      - text: Плейлисты первого акта на ноутбуках. ЦУП даёт отмашку на стыковку — радар запущен.
+      - text: Радио «Мирное время» на планшетах станций. ЦУП даёт отмашку на стыковку — радар запущен.
         minutes: 2
-        do: ['radar:run', 'cup:a1_go_gondwana', 'cup:a1_go_laurasia', 'cup:a1_go_connector']
+        do: ['radio:peace', 'radar:run', 'cup:a1_go_gondwana', 'cup:a1_go_laurasia', 'cup:a1_go_connector']
       - text: Стыковка на радаре и тросами в космосе. ЦУП комментирует (свободный текст в блоке «Лента ЦУП» или по рации).
         minutes: 15
       - text: По факту стыковки ЦУП поздравляет; командирам — протокол первой встречи (П-1), журналистам — заказ на кадр. Если на радаре не сошлось — поставить состыкованное положение.
@@ -201,12 +218,12 @@ acts:
         do: ['cup:p9_watch', 'cup:a1_night']
       - text: Сон.
         minutes: 20
-        do: ['radar:pause', 'sound:sleep']
+        do: ['radar:pause', 'radio:off', 'sound:sleep']
   - title: Второй акт — наука
     steps:
-      - text: Утро, плейлисты второго акта, оперативка (ротационный лист, П-2) и завтрак (доброе утро, первое задание редакций, П-5).
+      - text: Утро, радио «Переходный период», оперативка (ротационный лист, П-2) и завтрак (доброе утро, первое задание редакций, П-5).
         minutes: 27
-        do: ['stop:all', 'radar:run', 'cup:a2_briefing', 'cup:p2_gondwana', 'cup:p2_laurasia', 'cup:a2_morning',
+        do: ['stop:all', 'radio:transition', 'radar:run', 'cup:a2_briefing', 'cup:p2_gondwana', 'cup:p2_laurasia', 'cup:a2_morning',
              'cup:p5_rikaz_friends', 'cup:p5_attenboro_friends', 'cup:p5_kenorland']
       - text: Наука, шесть выходов в космос. Раз в 7–10 минут — поломки. Донесения станций уходят в окна связи.
         minutes: 60
@@ -233,7 +250,8 @@ acts:
         do: ['sound:success_earthquake', 'sound:success_satellite', 'sound:success_minerals']
       - text: ЦУП отправляет спать, завтра стыковка с челноком; экипаж «Гекаты-1» (П-2, фамилии вписать в форме). Сон.
         minutes: 20
-        do: ['cup:a2_night', 'cup:p2_crew', 'scene:meteors_clear', 'scene:veil_clear', 'radar:pause', 'sound:sleep']
+        do: ['cup:a2_night', 'cup:p2_crew', 'scene:meteors_clear', 'scene:veil_clear', 'radar:pause', 'radio:off',
+             'sound:sleep']
   - title: Третий акт — челнок
     steps:
       - text: Сигнал об опасном сближении. Геката на радаре. Связи с поверхностью нет — сначала обрыв, затем последним доходит обрывок приказа П-8.
@@ -272,10 +290,12 @@ science:
   reports:
     minerals:
       title: Минералы
+      # Номер образца игроки придумывают сами, с ключом он не сверяется. В донесение входит подсчёт
+      # экземпляров по типам (раздел sample_types), вывод сервер сверяет с этим подсчётом.
       code: '##'
       code_title: Номер образца
-      # unknown — в образце есть цвет, которого нет ни в одной таблице. Подпись плитки нейтральная:
-      # что это значит, игроки догадываются сами, сравнив таблицы.
+      # unknown — в подсчёте есть экземпляры цвета без типа. Подпись плитки нейтральная:
+      # что это значит, игроки догадываются сами.
       conclusions: {promising: Перспективно, barren: Неперспективно, unknown: Требует доизучения}
       partial: [[promising, unknown]]
       news: success_minerals
@@ -304,8 +324,8 @@ science:
       # Как в подписях фото неба: первая буква русская «А», вторая латинская «R».
       code: 'А##R##'
       code_title: Сектор неба
+      # Скорость объекта в донесение не входит: сверяется только вывод «опасен / не опасен».
       conclusions: {danger: Опасен, safe: Не опасен}
-      value: {title: 'Скорость, ед./с', max: 99, tolerance: 0}
       news: success_satellite
 
   # Спектрометр: подсчёт капелек по цветам и форма образца. Таблицы расшифровки у станций разные,
@@ -319,32 +339,48 @@ science:
     threshold: 0.5
     tolerance: 1
     colors:
-      - {key: clear, title: Прозрачные, color: '#dfe9ee'}
-      - {key: red, title: Красные, color: '#d9473f'}
-      - {key: blue, title: Синие, color: '#3f7fd9'}
-      - {key: green, title: Зелёные, color: '#3fb35f'}
-      - {key: yellow, title: Жёлтые, color: '#e0c040'}
+      - {key: light_green, title: Светло-зелёные, color: '#a6e39a'}
+      - {key: grey, title: Серые, color: '#8f969b'}
+      - {key: dark_green, title: Тёмно-зелёные, color: '#2e6b3d'}
+      - {key: dark_red, title: Тёмно-красные, color: '#8b1e1e'}
+      - {key: yellow, title: Жёлтые, color: '#e3c03f'}
+      - {key: glow, title: Прозрачные светящиеся, color: '#eafcff'}
     shapes:
       - {key: whole, title: Цел}
       - {key: chipped, title: Надколот}
       - {key: broken, title: Разрушен, note: 'Форма не сохранена: на поверхности образец уже не исследовать.'}
     minerals:
-      quartz: {name: 'Кварц, пустая порода'}
-      hematite: {name: 'Гематит, железная руда', valuable: true}
-      pentlandite: {name: 'Пентландит, никелевая руда', valuable: true}
-      thorianite: {name: 'Торианит, ториевая руда', valuable: true,
-                   note: 'сырьё двойного назначения: реакторное топливо и боеголовки'}
+      basalt: {name: 'Базальт, пустая порода'}
+      garnierite: {name: 'Гарниерит, никелевая руда', valuable: true}
+      malachite: {name: 'Малахит, медная руда', valuable: true}
+      gold: {name: 'Самородное золото', valuable: true}
+      cinnabar: {name: 'Киноварь, ртутная руда', valuable: true,
+                 note: 'сырьё двойного назначения: гремучая ртуть для детонаторов'}
     tables:
-      gondwana: {clear: quartz, red: hematite, blue: pentlandite}
-      laurasia: {clear: quartz, blue: pentlandite, yellow: thorianite}
+      gondwana: {grey: basalt, light_green: garnierite, dark_green: malachite, yellow: gold}
+      laurasia: {grey: basalt, light_green: garnierite, dark_red: cinnabar}
     # Состав образцов по номеру бирки на фольге. Мастер собирает астероиды ровно по этой таблице.
     samples:
-      '01': {clear: 6, red: 3, blue: 2}
-      '02': {clear: 3, red: 4, yellow: 3}
-      '03': {clear: 2, blue: 5, green: 2}
-      '04': {clear: 7, yellow: 1}
-      '05': {clear: 2, red: 3, yellow: 4, green: 1}
-      '06': {clear: 3, red: 5, blue: 2}
+      '01': {grey: 6, dark_green: 3, light_green: 2}
+      '02': {grey: 3, dark_green: 4, dark_red: 3}
+      '03': {grey: 2, light_green: 5, glow: 2}
+      '04': {grey: 7, yellow: 1}
+      '05': {grey: 2, dark_green: 3, dark_red: 4, glow: 1}
+      '06': {grey: 3, dark_green: 5, light_green: 2}
+
+  # Типы экземпляров для донесения «Минералы»: какой цвет какой тип. Цвета — из spectrometer.colors.
+  # Мастер меняет соответствие на пульте на текущий сеанс; здесь значения по умолчанию. Цвет без типа
+  # на планшете — просто цвет; если такие экземпляры есть в подсчёте, правильный вывод — unknown.
+  # Образец перспективен, если ценных (valuable) экземпляров не меньше threshold от всех.
+  sample_types:
+    threshold: 0.5
+    types:
+      light_green: {name: 'Гарниерит, никелевая руда', valuable: true}
+      grey: {name: 'Базальт, пустая порода'}
+      dark_green: {name: 'Малахит, медная руда', valuable: true}
+      dark_red: {name: 'Киноварь, ртутная руда', valuable: true}
+      yellow: {name: 'Самородное золото', valuable: true}
+      glow: {name: 'Мейит, светящийся кристалл Вуали — крайне редкий', valuable: true}
 
   # Объекты Вуали для вкладки «Наведение»: сектор с фото неба → объект на радаре станции.
   # bearing и distance — где объект появляется относительно станции, heading — курс (по умолчанию от станции),
@@ -380,7 +416,7 @@ science:
       grif: Для служебного пользования
       visas: [ЦУП (квитанция)]
       attach:
-        minerals: Акт спектрального анализа
+        minerals: Опись экземпляров образца
         seismic: УФ-серия участка, 5 снимков
         objects: Лист замеров дальности, 1 л.
 

@@ -198,9 +198,6 @@
     <button data-tab="cup">ЦУП<span class="mark" id="mark-cup"></span></button>
     {% if is_station %}
     <button data-tab="reports">Донесения<span class="mark" id="mark-reports"></span></button>
-    <button data-tab="spectro">Спектрометр</button>
-    <button data-tab="track">Наведение</button>
-    <button data-tab="joint">Интерферометр<span class="mark" id="mark-joint"></span></button>
     {% endif %}
   </nav>
   <main class="grid" id="view-radar">
@@ -305,6 +302,7 @@
 
 {% for name in channels %}<audio id="audio-{{ name }}" preload="auto"></audio>{% endfor %}
 <audio id="audio-alarm" preload="none" loop></audio>
+<audio id="audio-radio" preload="auto" loop></audio>
 
 <script src="{% static 'rg/radar.js' %}"></script>
 <script src="{% static 'rg/cup.js' %}"></script>
@@ -333,7 +331,7 @@
   // а в фоне (экран погашен, браузер свёрнут) сборка мусора их убирает редко.
   function txt(el, v) { v = v === null || v === undefined ? '' : String(v); if (el.textContent !== v) el.textContent = v; }
   var state = null, selected = null, failures = 0, soundOn = false;
-  var known = {}, tab = 'radar', alarmOn = '';
+  var known = {}, tab = 'radar', alarmOn = '', radioOn = '', radioCfg = null;
   var have = {cup: '', docs: ''};    // версии ленты ЦУП и бланков на планшете: неизменное сервер не повторяет
   var TIMEOUT = 8000;               // запрос дольше — обрыв: без этого зависший fetch останавливает опрос навсегда
 
@@ -430,6 +428,7 @@
     RgCup.apply(s.cup);
     applyAudio(s);
     applyAlarm(s.alarm);
+    applyRadio(s.radio, s.now_ms);
   }
 
   // Топливо: полоса и процент; при нуле — тяга недоступна (сервер всё равно не примет команду).
@@ -491,7 +490,7 @@
       cfg: JSON.parse($('science-config').textContent),
       url: function (op) { return URLS.science.replace('/op/', '/' + op + '/'); },
       post: post, toast: toast, show: show,
-      badges: function (m) { txt($('mark-reports'), m.reports || ''); txt($('mark-joint'), m.joint || ''); }
+      badges: function (m) { txt($('mark-reports'), m.reports || ''); }
     });
   }
   {% endif %}
@@ -523,6 +522,52 @@
       el.load();
     });
   }
+
+  // Фоновое радио: свой audio по кругу с секунды включения на пульте. Ни значка, ни вкладки — только звук.
+  // Поверх играют каналы и сигнал метеоров; пока они звучат, радио приглушено до radio.duck.
+  function applyRadio(r, nowMs) {
+    if (!r) return;
+    radioCfg = r;
+    var el = $('audio-radio'), sig = r.file ? r.file + '@' + r.started_ms : '';
+    if (sig !== radioOn) {
+      radioOn = sig;
+      if (!r.file) { el.pause(); el.removeAttribute('src'); el.load(); }
+      else {
+        var offset = Math.max(0, (nowMs - r.started_ms) / 1000);
+        el.volume = alerting() ? r.duck : r.volume;
+        el.src = URLS.audio.replace('__file__', r.file);
+        el.onloadedmetadata = function () {
+          var d = el.duration;
+          if (offset > 1.5 && isFinite(d) && d > 0) el.currentTime = offset % d;
+          if (soundOn) el.play().catch(function () {});
+        };
+        el.load();
+      }
+    }
+    duck();
+  }
+
+  function alerting() {
+    return CHANNELS.concat(['alarm']).some(function (name) {
+      var a = $('audio-' + name), src = a.getAttribute('src');
+      return src && src !== silentUrl && !a.paused && !a.ended;
+    });
+  }
+
+  // Громкость радио меняется плавно, шагами по 40 мс, а не скачком.
+  var fadeTimer = null;
+  function duck() {
+    if (!radioCfg || fadeTimer) return;
+    var el = $('audio-radio');
+    fadeTimer = setInterval(function () {
+      var want = alerting() ? radioCfg.duck : radioCfg.volume, d = want - el.volume;
+      if (Math.abs(d) <= 0.05) { el.volume = want; clearInterval(fadeTimer); fadeTimer = null; return; }
+      el.volume = Math.max(0, Math.min(1, el.volume + (d > 0 ? 0.05 : -0.05)));
+    }, 40);
+  }
+  CHANNELS.concat(['alarm']).forEach(function (name) {
+    ['playing', 'pause', 'ended', 'emptied'].forEach(function (ev) { $('audio-' + name).addEventListener(ev, duck); });
+  });
 
   function setSound(on) {
     soundOn = on;
@@ -565,11 +610,18 @@
       alarm.src = silent;
       pending.push(alarm.play().then(function () { alarm.pause(); alarm.removeAttribute('src'); }).catch(function () {}));
     }
+    var radioEl = $('audio-radio');          // и фоновое радио
+    if (radioEl.getAttribute('src')) {
+      pending.push(radioEl.play().catch(function () {}));
+    } else {
+      radioEl.src = silent;
+      pending.push(radioEl.play().then(function () { radioEl.pause(); radioEl.removeAttribute('src'); }).catch(function () {}));
+    }
     Promise.all(pending).then(function () {
       setSound(true);
       known = {};                       // переиграть текущие каналы с нужной секунды
-      alarmOn = '';
-      if (state) { applyAudio(state); applyAlarm(state.alarm); }
+      alarmOn = ''; radioOn = '';
+      if (state) { applyAudio(state); applyAlarm(state.alarm); applyRadio(state.radio, state.now_ms); }
     });
     if (navigator.wakeLock) { navigator.wakeLock.request('screen').catch(function () {}); }
     if (document.documentElement.requestFullscreen) {

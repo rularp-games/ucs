@@ -1,4 +1,6 @@
-{# Научные вкладки планшета станции. Подключается из post.html только для станций. #}
+{% comment %}Научные вкладки планшета станции. Подключается из post.html только для станций.
+Вкладки спектрометра, наведения и интерферометра на планшете сейчас не показываются: разметка
+оставлена, чтобы вернуть их кнопками в post.html.{% endcomment %}
 <main class="sci" id="view-reports" hidden>
   <div class="pane">
     <div class="col">
@@ -7,6 +9,7 @@
       <p class="step-title" id="rep-title"></p>
       <div class="tiles" id="rep-kinds"></div>
       <div id="rep-code-box"><div class="codebox mono" id="rep-code"></div><div class="keys" id="rep-code-keys"></div></div>
+      <div id="rep-count-box"><div id="rep-counts"></div></div>
       <div class="tiles" id="rep-concl"></div>
       <div id="rep-value-box"><div class="codebox mono" id="rep-value"></div><div class="keys" id="rep-value-keys"></div></div>
       <div class="tiles" id="rep-signers"></div>
@@ -15,7 +18,7 @@
     <div class="col">
       <h3>Донесения станции</h3>
       <ol class="list" id="rep-list"></ol>
-      <p class="dim hint" id="rep-empty">Донесений пока нет. Результат науки — образец, сектор планеты или объект Вуали — оформляется слева и уходит в ближайшее окно связи.</p>
+      <p class="dim hint" id="rep-empty">Донесений пока нет. Образец, сектор планеты или объект Вуали оформляется слева и уходит в ближайшее окно связи. Номер образца придумайте сами.</p>
     </div>
   </div>
 </main>
@@ -30,7 +33,7 @@
         <div class="row nav"><button class="primary" id="sp-next" disabled>Далее</button></div>
       </div>
       <div id="sp-step-count" hidden>
-        <p class="step-title">Образец №<b id="sp-sample-n"></b>: сколько капелек каждого цвета</p>
+        <p class="step-title">Образец №<b id="sp-sample-n"></b>: сколько экземпляров каждого цвета</p>
         <div id="sp-counts"></div>
         <p class="step-title">Форма образца</p>
         <div class="tiles" id="sp-shapes"></div>
@@ -39,7 +42,7 @@
     </div>
     <div class="col">
       <canvas id="sp-canvas" aria-label="Спектр"></canvas>
-      <div id="sp-result"><p class="dim">Вскройте образец в крагах, посчитайте капельки и введите подсчёт слева.</p></div>
+      <div id="sp-result"><p class="dim">Вскройте образец в крагах, посчитайте экземпляры и введите подсчёт слева.</p></div>
       <div class="row"><button id="sp-report" hidden>Оформить донесение</button></div>
       <h3>Таблица расшифровки станции</h3>
       <ul class="table" id="sp-table"></ul>

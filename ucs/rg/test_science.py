@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import random
 import re
@@ -24,6 +25,13 @@ SPEC = {'id': 'veil-x', 'name': 'КО-1', 'bearing': 90, 'distance': 100, 'headi
 def raw_content():
     with (loader.DATA_DIR / 'game.yaml').open(encoding='utf-8') as fh:
         return yaml.safe_load(fh)
+
+
+def untyped_data(st, color='glow'):
+    """Типы экземпляров, как их сохраняет мастер на сеанс, но у цвета `color` пустое название."""
+    data = loader.sample_types_data(st)
+    data['types'][color] = {'name': ''}
+    return data
 
 
 class WindowTests(SimpleTestCase):
@@ -64,25 +72,47 @@ class ReportRuleTests(SimpleTestCase):
         obj = SCI.veil.object(SKY)
         danger = 'danger' if obj.speed >= SCI.veil.danger_speed else 'safe'
         other = 'safe' if danger == 'danger' else 'danger'
-        self.assertEqual(science.judge(SCI, 'objects', SKY, danger, obj.speed), 'ok')
-        self.assertEqual(science.judge(SCI, 'objects', SKY, other, obj.speed), 'partial')
-        self.assertEqual(science.judge(SCI, 'objects', SKY, danger, obj.speed + 5), 'partial')
-        self.assertEqual(science.judge(SCI, 'objects', SKY, other, obj.speed + 5), 'wrong')
+        self.assertIsNone(SCI.kinds['objects'].value)                   # скорость в донесение не входит
+        self.assertEqual(science.judge(SCI, 'objects', SKY, danger), 'ok')
+        self.assertEqual(science.judge(SCI, 'objects', SKY, other), 'wrong')
 
     def test_minerals_answer_uses_both_tables(self):
         sp = SCI.spectrometer
         self.assertEqual(science.sample_answer(sp, '01'), 'barren')
         self.assertEqual(science.sample_answer(sp, '02'), 'promising')
         self.assertEqual(science.sample_answer(sp, '03'), 'unknown')
-        self.assertEqual(science.judge(SCI, 'minerals', '03', 'promising'), 'partial')
-        self.assertEqual(science.judge(SCI, 'minerals', '03', 'unknown'), 'ok')
+
+    def test_minerals_judged_by_counts_not_by_number(self):
+        st = SCI.sample_types
+        self.assertEqual(science.counts_answer(st, {'grey': 6, 'dark_green': 3, 'light_green': 2}), 'barren')
+        self.assertEqual(science.counts_answer(st, {'grey': 3, 'dark_green': 4, 'dark_red': 3}), 'promising')
+        unknown = {'grey': 2, 'light_green': 5, 'glow': 2}
+        self.assertEqual(science.counts_answer(st, unknown), 'promising')         # у всех цветов в YAML есть тип
+        # Мастер снял тип со светящихся на сеанс — цвет без типа, правильный вывод unknown.
+        sci = dataclasses.replace(SCI, sample_types=loader.with_sample_types(st, untyped_data(st)))
+        st = sci.sample_types
+        self.assertEqual(science.counts_answer(st, unknown), 'unknown')
+        self.assertEqual(science.judge(sci, 'minerals', '77', 'unknown', counts=unknown), 'ok')
+        self.assertEqual(science.judge(sci, 'minerals', '77', 'promising', counts=unknown), 'partial')
+        self.assertEqual(science.judge(sci, 'minerals', '77', 'barren', counts=unknown), 'wrong')
+        self.assertEqual(science.judge(sci, 'minerals', '77', 'barren'), 'unknown')     # без подсчёта ключа нет
+        self.assertEqual(science.counts_text(st, unknown), 'Гарниерит, никелевая руда — 5, Базальт, пустая порода — 2, '
+                                                           'Прозрачные светящиеся — 2')
+
+    def test_check_counts(self):
+        st = SCI.sample_types
+        self.assertEqual(science.check_counts(st, {'dark_red': '3'}),
+                         {'light_green': 0, 'grey': 0, 'dark_green': 0, 'dark_red': 3, 'yellow': 0, 'glow': 0})
+        for bad in ({}, {'dark_red': 0}, {'dark_red': 'x'}, {'dark_red': 100}, {'dark_red': -1}):
+            with self.assertRaises(science.ScienceError, msg=bad):
+                science.check_counts(st, bad)
 
     def test_check_report(self):
-        self.assertEqual(science.check_report(SCI, 'objects', SKY, 'danger', '3', 'Командир'), (SKY, 3))
+        self.assertEqual(science.check_report(SCI, 'objects', SKY, 'danger', '3', 'Командир'), (SKY, None))
         self.assertEqual(science.check_report(SCI, 'seismic', 'G55B36', 'calm', '7', 'Инженер'), ('G55B36', None))
         for args in (('nope', 'G55B36', 'calm', None, 'Инженер'), ('seismic', 'G5', 'calm', None, 'Инженер'),
-                     ('seismic', 'G55B36', 'boom', None, 'Инженер'), ('objects', SKY, 'danger', 'x', 'Инженер'),
-                     ('objects', SKY, 'danger', '1000', 'Инженер'), ('seismic', 'G55B36', 'calm', None, 'Кто-то')):
+                     ('seismic', 'G55B36', 'boom', None, 'Инженер'), ('objects', SKY, 'boom', None, 'Инженер'),
+                     ('seismic', 'G55B36', 'calm', None, 'Кто-то')):
             with self.assertRaises(science.ScienceError, msg=args):
                 science.check_report(SCI, *args)
 
@@ -96,20 +126,20 @@ class SpectrometerRuleTests(SimpleTestCase):
     def test_reading_names_only_from_own_table(self):
         g = science.reading(self.sp, 'gondwana', '02', self.counts('02'), 'whole', matched=True)
         names = {b['color']: b['name'] for b in g['bars']}
-        self.assertTrue(names['red'])
-        self.assertEqual(names['yellow'], '')                   # торий расшифрован только у Лавразии
+        self.assertTrue(names['dark_green'])
+        self.assertEqual(names['dark_red'], '')                 # киноварь расшифрована только у Лавразии
         self.assertEqual(g['verdict_key'], 'undetermined')
-        self.assertNotIn('Торианит', json.dumps(g, ensure_ascii=False))
+        self.assertNotIn('Киноварь', json.dumps(g, ensure_ascii=False))
         lr = science.reading(self.sp, 'laurasia', '02', self.counts('02'), 'whole', matched=True)
-        self.assertEqual({b['color']: b['name'] for b in lr['bars']}['red'], '')
+        self.assertEqual({b['color']: b['name'] for b in lr['bars']}['dark_green'], '')
         self.assertTrue(any('двойного назначения' in n for n in lr['notes']))
-        self.assertNotIn('Гематит', json.dumps(lr, ensure_ascii=False))
+        self.assertNotIn('Малахит', json.dumps(lr, ensure_ascii=False))
 
     def test_counts_tolerance_and_mismatch(self):
         c = self.counts('01')
-        c['clear'] += self.sp.tolerance
+        c['grey'] += self.sp.tolerance
         self.assertTrue(science.counts_match(self.sp, '01', c))
-        c['clear'] += 1
+        c['grey'] += 1
         self.assertFalse(science.counts_match(self.sp, '01', c))
         r = science.reading(self.sp, 'gondwana', '01', c, 'broken', matched=False)
         self.assertEqual(r['verdict_key'], '')
@@ -119,7 +149,7 @@ class SpectrometerRuleTests(SimpleTestCase):
     def test_verdict_depends_on_sample_not_on_typed_numbers(self):
         # Набрали «богатый» подсчёт, но спектр не сошёлся — вывода нет.
         rich = {c.key: 0 for c in self.sp.colors}
-        rich['red'] = 9
+        rich['dark_green'] = 9
         r = science.reading(self.sp, 'gondwana', '01', rich, 'whole', matched=False)
         self.assertNotEqual(r['verdict_key'], 'promising')
 
@@ -128,13 +158,13 @@ class SpectrometerRuleTests(SimpleTestCase):
         self.assertIsNone(alone['joint'])
         both = science.reading(self.sp, 'gondwana', '03', self.counts('03'), 'whole', matched=True,
                                partner_matched=True)
-        # Зелёных нет ни в одной таблице, но об этом сверка молчит: вывод по обеим таблицам — и только.
+        # Светящихся нет ни в одной таблице, но об этом сверка молчит: вывод по обеим таблицам — и только.
         self.assertEqual(both['joint'], 'Сверка двух спектрометров: перспективно для разработки')
-        self.assertNotIn('Торианит', json.dumps(both, ensure_ascii=False))
+        self.assertNotIn('Киноварь', json.dumps(both, ensure_ascii=False))
         both = science.reading(self.sp, 'laurasia', '02', self.counts('02'), 'whole', matched=True,
                                partner_matched=True)
         self.assertEqual(both['joint'], 'Сверка двух спектрометров: перспективно для разработки')
-        self.assertNotIn('Гематит', json.dumps(both, ensure_ascii=False))
+        self.assertNotIn('Малахит', json.dumps(both, ensure_ascii=False))
 
 
 class SessionRuleTests(SimpleTestCase):
@@ -259,9 +289,8 @@ class ScienceLoaderTests(SimpleTestCase):
         self.broken(lambda s: s['reports']['seismic']['sectors'].update({'G11B11': {'title': 'x', 'answer': 'boom'}}))
         self.broken(lambda s: s['reports']['minerals'].update({'news': 'nope'}))
         self.broken(lambda s: s['reports']['objects']['conclusions'].pop('safe'))
-        self.broken(lambda s: s['reports']['objects'].pop('value'))
         self.broken(lambda s: s['spectrometer']['tables']['gondwana'].update({'purple': {'name': 'x'}}))
-        self.broken(lambda s: s['spectrometer']['samples'].update({'7': {'red': 1}}))
+        self.broken(lambda s: s['spectrometer']['samples'].update({'7': {'grey': 1}}))
         self.broken(lambda s: s['spectrometer']['samples'].update({'77': {'purple': 1}}))
         self.broken(lambda s: s['veil']['objects'][0].update({'sector': 'A28R90'}))
         self.broken(lambda s: s['veil']['objects'][0].update({'hidden_for': ['connector']}))
@@ -336,11 +365,11 @@ class ScienceServiceTests(TestCase):
 
     def test_master_verdict_and_news(self):
         r = services.create_report(self.game, 'gondwana', 'objects', SKY, 'safe', 3, 'Командир')
-        self.assertEqual(r.verdict, 'partial')
+        self.assertEqual((r.verdict, r.value), ('wrong', None))   # скорость не принимается и не сверяется
         services.set_verdict(self.game, r.pk, 'ok')
         r.refresh_from_db()
         self.assertEqual(r.effective_verdict, 'ok')
-        services.set_verdict(self.game, r.pk, 'partial')        # вернуть вердикт сервера
+        services.set_verdict(self.game, r.pk, 'wrong')          # вернуть вердикт сервера
         r.refresh_from_db()
         self.assertEqual(r.master_verdict, '')
         with self.assertRaises(services.ActionError):
@@ -359,7 +388,7 @@ class ScienceServiceTests(TestCase):
         g = services.analyze(self.game, 'gondwana', '03', counts, 'whole')
         self.assertTrue(g['matched'])
         self.assertIsNone(g['joint'])
-        bad = services.analyze(self.game, 'laurasia', '03', {**counts, 'clear': 0}, 'chipped')
+        bad = services.analyze(self.game, 'laurasia', '03', {**counts, 'grey': 0}, 'chipped')
         self.assertFalse(bad['matched'])
         lr = services.analyze(self.game, 'laurasia', '03', counts, 'chipped')
         self.assertTrue(lr['joint'].startswith('Сверка двух спектрометров'))
@@ -454,11 +483,17 @@ class SciencePostViewTests(TestCase):
             state = c.get(reverse('rg:post_state')).json()
             return self.page(post) + json.dumps(state, ensure_ascii=False)
         g, lr = full('gondwana'), full('laurasia')
-        self.assertIn('Интерферометр', g)
-        self.assertIn('Гематит', g)
-        self.assertNotIn('Торианит', g)
-        self.assertIn('Торианит', lr)
-        self.assertNotIn('Гематит', lr)
+        for page in (g, lr):                                    # вкладок приборов на планшете нет
+            for tab in ('spectro', 'track', 'joint'):
+                self.assertNotIn(f'data-tab="{tab}"', page)
+            self.assertIn('Киноварь', page)                     # типы образцов общие для станций
+            self.assertNotIn('valuable', page)                  # ценность типов не отдаётся
+            self.assertNotIn('{#', page)                        # комментарии шаблонов не видны
+        tables = {post: [t['name'] for t in self.client_for(post).get(reverse('rg:post_state')).json()
+                         ['science']['docs']['table']] for post in ('gondwana', 'laurasia')}
+        self.assertIn('Малахит, медная руда', tables['gondwana'])
+        self.assertNotIn('Киноварь, ртутная руда', tables['gondwana'])      # таблица спектрометра — только своя
+        self.assertNotIn('Малахит, медная руда', tables['laurasia'])
         for page in (g, lr):
             for target in SCI.interferometer.targets:
                 self.assertNotIn(target.result, page)
@@ -487,7 +522,7 @@ class SciencePostViewTests(TestCase):
         r = self.sci(c, 'analyze', data).json()
         self.assertTrue(r['result']['matched'])
         self.assertEqual(r['science']['docs']['analyses'][0]['sample'], '02')
-        self.assertNotIn('Торианит', json.dumps(r, ensure_ascii=False))
+        self.assertNotIn('Киноварь', json.dumps(r['result'], ensure_ascii=False))
         r = self.sci(c, 'track', {'sector': SKY}).json()
         self.assertTrue(r['result']['found'])
         self.assertIn(f'veil-{SKY}', [o['id'] for o in r['radar']['objects']])
@@ -518,6 +553,23 @@ class SciencePostViewTests(TestCase):
         self.assertIn('Орбита КО-4471 уточнена', done['session']['result'])
         self.assertEqual(done['joint_done'], 1)
 
+    def test_minerals_report_with_counts(self):
+        c = self.client_for('gondwana')
+        types = c.get(reverse('rg:post_state')).json()['science']['docs']['types']
+        self.assertEqual([t['color'] for t in types], [x.key for x in SCI.sample_types.colors])
+        self.assertTrue(all(t['name'] for t in types))                                   # в YAML у всех цветов тип
+        services.set_sample_types(self.game, untyped_data(SCI.sample_types))
+        types = c.get(reverse('rg:post_state')).json()['science']['docs']['types']
+        self.assertEqual(next(t for t in types if t['color'] == 'glow')['name'], '')       # цвет без типа
+        base = {'kind': 'minerals', 'key': '42', 'conclusion': 'promising', 'signer': 'Командир'}
+        self.assertEqual(self.sci(c, 'report', base).status_code, 400)                    # без подсчёта нельзя
+        r = self.sci(c, 'report', {**base, 'c_dark_green': '4', 'c_grey': '2'}).json()
+        self.assertTrue(r['ok'])
+        row = r['science']['docs']['reports'][0]
+        self.assertEqual((row['key'], row['counts']['dark_green'], row['counts']['grey']), ('42', 4, 2))
+        self.assertEqual(row['counts_text'], 'Базальт, пустая порода — 2, Малахит, медная руда — 4')
+        self.assertEqual(Report.objects.get(pk=row['id']).verdict, 'ok')
+
 
 class ScienceMasterViewTests(TestCase):
     def setUp(self):
@@ -531,7 +583,10 @@ class ScienceMasterViewTests(TestCase):
         self.assertContains(page, 'Донесения')
         self.assertContains(page, 'Объекты Вуали')
         self.assertContains(page, 'data-op="science:window"')
-        r = services.create_report(self.game, 'laurasia', 'minerals', '03', 'unknown', None, 'Инженер')
+        self.assertContains(page, 'Типы образцов')
+        services.set_sample_types(self.game, untyped_data(SCI.sample_types))     # светящиеся без типа на сеанс
+        r = services.create_report(self.game, 'laurasia', 'minerals', '03', 'unknown', None, 'Инженер',
+                                   counts={'grey': 2, 'light_green': 5, 'glow': 2})
         state = self.client.get(reverse('rg:master_state', args=[self.game.pk])).json()['science']
         row = state['reports'][0]
         self.assertEqual((row['verdict'], row['right'], row['news_default']), ('ok', 'Требует доизучения',
@@ -546,3 +601,26 @@ class ScienceMasterViewTests(TestCase):
         self.assertEqual(self.client.post(self.act, {'op': 'scene:veil_clear'}).status_code, 200)
         veil = self.client.get(reverse('rg:master_state', args=[self.game.pk])).json()['science']['veil']
         self.assertTrue(any(v['hidden_for'] for v in veil))
+
+    def test_sample_types_edit(self):
+        r = self.client.post(self.act, {'op': 'types:save', 'data': json.dumps(
+            {'types': {'glow': {'name': 'Титан', 'valuable': True}, 'yellow': {'name': 'Золото', 'valuable': True},
+                       'grey': {'name': '  '}}})})
+        self.assertEqual(r.status_code, 200)
+        rows = {x['color']: x for x in r.json()['sample_types']['rows']}
+        self.assertEqual((rows['glow']['name'], rows['yellow']['name'], rows['grey']['name']), ('Титан', 'Золото', ''))
+        self.assertTrue(r.json()['sample_types']['custom'])
+        self.game.refresh_from_db()
+        report = services.create_report(self.game, 'gondwana', 'minerals', '05', 'promising', None, 'Командир',
+                                        counts={'glow': 3, 'yellow': 1})
+        self.assertEqual(report.verdict, 'ok')
+        report = services.create_report(self.game, 'gondwana', 'minerals', '06', 'promising', None, 'Командир',
+                                        counts={'glow': 3, 'dark_green': 1})          # тёмно-зелёные теперь без типа
+        self.assertEqual(report.verdict, 'partial')
+        state = self.client.get(reverse('rg:master_state', args=[self.game.pk])).json()['science']
+        self.assertIn('Титан — 3', state['reports'][0]['key_title'])
+        for bad in ('nope', json.dumps({'types': {}}), json.dumps({'types': {'purple': {'name': 'x'}}})):
+            self.assertEqual(self.client.post(self.act, {'op': 'types:save', 'data': bad}).status_code, 400, bad)
+        self.assertEqual(self.client.post(self.act, {'op': 'types:reset'}).status_code, 200)
+        self.game.refresh_from_db()
+        self.assertEqual(self.game.sample_types, {})

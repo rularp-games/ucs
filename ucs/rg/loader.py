@@ -52,6 +52,25 @@ class Sound:
 
 
 @dataclass(frozen=True)
+class Program:
+    """Программа фонового радио: файл для каждого поста ({пост: файл}); поста нет — там радио молчит."""
+    key: str
+    title: str
+    files: dict
+
+
+@dataclass(frozen=True)
+class Radio:
+    """Фоновое радио. volume — громкость фона, duck — громкость, пока поверх звучит оповещение."""
+    volume: float
+    duck: float
+    programs: tuple[Program, ...]
+
+    def program(self, key):
+        return next((p for p in self.programs if p.key == key), None)
+
+
+@dataclass(frozen=True)
 class Action:
     """Кнопка пульта: op — то, что уходит в master_action, label — подпись.
 
@@ -155,6 +174,21 @@ class Spectrometer:
 
 
 @dataclass(frozen=True)
+class SampleType:
+    color: str                      # ключ цвета экземпляра
+    name: str
+    valuable: bool                  # ценная руда
+
+
+@dataclass(frozen=True)
+class SampleTypes:
+    """Типы экземпляров в образце для донесения «Минералы»: цвет → тип. Мастер правит их на сеанс."""
+    colors: tuple[Color, ...]
+    types: dict                     # {цвет: SampleType}; цвет без типа на планшете — просто цвет
+    threshold: float                # доля ценных экземпляров, с которой образец перспективен
+
+
+@dataclass(frozen=True)
 class VeilObject:
     sector: str
     name: str
@@ -229,6 +263,7 @@ class Science:
     kinds: dict                     # {minerals|seismic|objects: ReportKind}
     sectors: dict                   # {код сектора планеты: Sector}
     spectrometer: Spectrometer
+    sample_types: SampleTypes
     veil: Veil
     interferometer: Interferometer
     paperwork: Paperwork
@@ -284,6 +319,7 @@ class Content:
     strike: Strike
     fuel: dict                      # расход топлива для engine (engine.FUEL)
     alarm: Sound                    # звук на всех постах, пока метеоры в обзоре станций
+    radio: Radio = None             # фоновое радио (раздел radio); None — пустое
 
     def post(self, pid):
         return next((p for p in self.posts if p.id == pid), None)
@@ -321,8 +357,10 @@ def _need(mapping, key, where):
     return mapping[key]
 
 
-def parse_action(raw, channels, sounds, templates=None):
+def parse_action(raw, channels, sounds, templates=None, radio=None):
     """Разбирает строку действия хода игры в Action. Ошибка — ContentError.
+
+    `radio:<программа>` включает фоновое радио с начала, `radio:off` выключает.
 
     Шаблон ЦУП «станции на выбор» (`to: choose`) даёт по кнопке на каждую станцию: `cup:<key>@<станция>`.
     """
@@ -343,6 +381,13 @@ def parse_action(raw, channels, sounds, templates=None):
         if tpl.needs_edit:
             return Action(raw, f'✎ {tpl.title}', edit=key)
         return Action(raw, f'✉ {tpl.title}')
+    if kind == 'radio':
+        if value == 'off':
+            return Action(raw, 'Радио: выключить')
+        program = radio.program(value) if radio else None
+        if program is None:
+            raise ContentError(f'действие {raw!r}: нет программы радио {value}')
+        return Action(raw, f'Радио: {program.title}')
     if kind == 'link':
         if value not in LINK_OPS:
             raise ContentError(f'действие {raw!r}: связь умеет только down и up')
@@ -448,13 +493,14 @@ def parse(data, *, check_files=True) -> Content:
     cup_cfg = parse_cup(_need(data, 'cup', 'контент'))
     templates = {t.key: t for t in cup_cfg.templates}
     strike = parse_strike(_need(data, 'strike', 'контент'))
+    radio = parse_radio(data.get('radio') or {}, [p.id for p in posts], check_files=check_files)
 
     acts = []
     for i, raw in enumerate(_need(data, 'acts', 'контент')):
         steps = []
         for j, step in enumerate(_need(raw, 'steps', f'acts[{i}]')):
             where = f'acts[{i}].steps[{j}]'
-            actions = tuple(parse_action(a, channels, sounds, templates) for a in step.get('do', []) or [])
+            actions = tuple(parse_action(a, channels, sounds, templates, radio) for a in step.get('do', []) or [])
             minutes = step.get('minutes')
             steps.append(Step(text=_need(step, 'text', where), minutes=int(minutes) if minutes else None,
                               actions=actions))
@@ -469,7 +515,45 @@ def parse(data, *, check_files=True) -> Content:
 
     return Content(title=title, posts=tuple(posts), consoles=consoles, channels=channels,
                    sounds=tuple(sounds.values()), acts=tuple(acts), science=science_cfg, cup=cup_cfg,
-                   strike=strike, fuel=fuel, alarm=alarm)
+                   strike=strike, fuel=fuel, alarm=alarm, radio=radio)
+
+
+def parse_radio(raw, post_ids, *, check_files=True) -> Radio:
+    """Раздел radio: громкости и программы. Раздела нет — радио без программ."""
+    if not isinstance(raw, dict):
+        raise ContentError('radio: ожидается словарь')
+    levels = {}
+    for name, default in (('volume', 0.6), ('duck', 0.15)):
+        try:
+            value = float(raw.get(name, default))
+        except (TypeError, ValueError):
+            raise ContentError(f'radio.{name}: число от 0 до 1') from None
+        if not 0 <= value <= 1:
+            raise ContentError(f'radio.{name}: число от 0 до 1')
+        levels[name] = value
+    if levels['duck'] > levels['volume']:
+        raise ContentError('radio.duck: приглушение не громче фона (volume)')
+    programs = {}
+    for i, rp in enumerate(raw.get('programs') or []):
+        where = f'radio.programs[{i}]'
+        key, title = str(_need(rp, 'key', where)), str(_need(rp, 'title', where))
+        if not KEY.match(key) or key == 'off':
+            raise ContentError(f'{where}: ключ латиницей в нижнем регистре, не off')
+        if key in programs:
+            raise ContentError(f'{where}: повтор ключа {key}')
+        files = rp.get('files') or {}
+        if not isinstance(files, dict) or not files:
+            raise ContentError(f'{where}: files — словарь {{пост: файл}}')
+        for post, file in files.items():
+            if post not in post_ids:
+                raise ContentError(f'{where}.files: неизвестный пост {post}')
+            file = str(file)
+            if '/' in file or not file.endswith('.mp3'):
+                raise ContentError(f'{where}.files.{post}: файл — имя .mp3 без каталога')
+            if check_files and not (AUDIO_DIR / file).is_file():
+                raise ContentError(f'{where}.files.{post}: нет файла static/rg/audio/{file}')
+        programs[key] = Program(key=key, title=title, files={str(k): str(v) for k, v in files.items()})
+    return Radio(volume=levels['volume'], duck=levels['duck'], programs=tuple(programs.values()))
 
 
 def parse_fuel(raw) -> dict:
@@ -612,8 +696,6 @@ def parse_science(raw, sounds) -> Science:
             vw = f'{kw}.value'
             value = ValueSpec(title=_need(rk['value'], 'title', vw), max=_int(rk['value'], 'max', vw, 1, 9999),
                               tolerance=_int(rk['value'], 'tolerance', vw, 0, 9999, default=0))
-        if key == 'objects' and value is None:
-            raise ContentError(f'{kw}: нужно поле value (скорость)')
         news = _need(rk, 'news', kw)
         if news not in sounds:
             raise ContentError(f'{kw}.news: неизвестный звук {news}')
@@ -669,6 +751,17 @@ def parse_science(raw, sounds) -> Science:
                            samples=samples, threshold=threshold,
                            tolerance=_int(sp, 'tolerance', spw, 0, 10, default=1))
 
+    # типы экземпляров для донесения «Минералы»
+    stw = f'{where}.sample_types'
+    st_raw = _need(raw, 'sample_types', where)
+    if not isinstance(st_raw, dict):
+        raise ContentError(f'{stw}: ожидается словарь')
+    st_threshold = float(st_raw.get('threshold', 0.5))
+    if not 0 < st_threshold <= 1:
+        raise ContentError(f'{stw}.threshold: доля от 0 до 1')
+    sample_types = SampleTypes(colors=tuple(colors), threshold=st_threshold,
+                               types=parse_sample_types(_need(st_raw, 'types', stw), color_keys, stw))
+
     # объекты Вуали
     vr = _need(raw, 'veil', where)
     vw = f'{where}.veil'
@@ -709,7 +802,8 @@ def parse_science(raw, sounds) -> Science:
     paperwork = parse_paperwork(_need(raw, 'paperwork', where), f'{where}.paperwork')
 
     return Science(window=window, receipts=receipts, signers=signers, kinds=kinds, sectors=sectors,
-                   spectrometer=spectro, veil=veil, interferometer=interferometer, paperwork=paperwork)
+                   spectrometer=spectro, sample_types=sample_types, veil=veil, interferometer=interferometer,
+                   paperwork=paperwork)
 
 
 MINERALS_MAX = 12
@@ -772,6 +866,44 @@ def with_minerals(spectro, data):
     minerals, tables = parse_minerals(data.get('minerals'), data.get('tables'), {c.key for c in spectro.colors},
                                       'спектрометр')
     return dataclasses.replace(spectro, minerals=minerals, tables=tables)
+
+
+def parse_sample_types(raw, color_keys, where='типы образцов'):
+    """Типы экземпляров {цвет: {name, valuable}} → {цвет: SampleType}. Тот же разбор — для правки на пульте.
+
+    Цвет без названия типа пропускается: на планшете он остаётся просто цветом.
+    """
+    if not isinstance(raw, dict):
+        raise ContentError(f'{where}.types: ожидается словарь')
+    types = {}
+    for color, rt in raw.items():
+        tw = f'{where}.types.{color}'
+        if color not in color_keys:
+            raise ContentError(f'{tw}: неизвестный цвет')
+        if rt in (None, ''):
+            continue
+        if not isinstance(rt, dict):
+            raise ContentError(f'{tw}: ожидается словарь')
+        name = re.sub(r'\s+', ' ', str(rt.get('name') or '')).strip()
+        if len(name) > NAME_LIMIT:
+            raise ContentError(f'{tw}: название не длиннее {NAME_LIMIT} знаков')
+        if name:
+            types[color] = SampleType(color=color, name=name, valuable=bool(rt.get('valuable', False)))
+    if not types:
+        raise ContentError(f'{where}: задайте тип хотя бы для одного цвета')
+    return types
+
+
+def sample_types_data(st) -> dict:
+    """Типы экземпляров в виде для JSON (правка на пульте)."""
+    return {'types': {c: {'name': t.name, 'valuable': t.valuable} for c, t in st.types.items()}}
+
+
+def with_sample_types(st, data):
+    """Типы экземпляров с правкой мастера на сеанс."""
+    if not isinstance(data, dict):
+        raise ContentError('ожидается словарь')
+    return dataclasses.replace(st, types=parse_sample_types(data.get('types'), {c.key for c in st.colors}))
 
 
 def parse_paperwork(raw, where) -> Paperwork:

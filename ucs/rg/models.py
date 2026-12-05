@@ -38,6 +38,13 @@ class Game(models.Model):
     # Правка мастера на сеанс: список минералов и таблицы расшифровки станций
     # ({'minerals': {...}, 'tables': {...}}, см. loader.minerals_data). Пусто — как в YAML.
     spectro = models.JSONField('минералы спектрометра', default=dict, blank=True)
+    # Правка мастера на сеанс: типы экземпляров для донесения «Минералы» ({'types': {цвет: {name, valuable}}},
+    # см. loader.sample_types_data). Пусто — как в YAML.
+    sample_types = models.JSONField('типы образцов', default=dict, blank=True)
+    # Фоновое радио на планшетах (часовые плейлисты, раздел radio YAML): программа и момент включения.
+    # Пусто — радио молчит. Оповещения каналов звучат поверх: на время оповещения радио приглушается.
+    radio = models.CharField('радио', max_length=32, blank=True, default='')
+    radio_at = models.DateTimeField('радио включено', null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -124,6 +131,8 @@ class Report(models.Model):
     key = models.CharField('сектор или образец', max_length=16)
     conclusion = models.CharField('вывод', max_length=16)
     value = models.IntegerField('число', null=True, blank=True)
+    # Минералы: подсчёт экземпляров по цветам {цвет: число}; у других типов пусто.
+    counts = models.JSONField('экземпляры', default=dict, blank=True)
     signer = models.CharField('подпись', max_length=40)
     status = models.CharField('статус', max_length=16, choices=REPORT_STATUS, default='queued')
     verdict = models.CharField('вердикт сервера', max_length=16, choices=VERDICT_CHOICES)

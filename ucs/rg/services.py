@@ -346,6 +346,49 @@ def channel_state(game: Game, names) -> dict:
     return out
 
 
+def set_radio(game: Game, key: str) -> None:
+    """Фоновое радио: программа с начала (тот же ключ — перезапуск) или off — выключить."""
+    radio = content_of(game).radio
+    if key in ('', 'off'):
+        fields = {'radio': '', 'radio_at': None}
+        text = 'Радио выключено'
+    else:
+        program = radio.program(key) if radio else None
+        if program is None:
+            raise ActionError('Неизвестная программа радио')
+        fields = {'radio': key, 'radio_at': timezone.now()}
+        text = f'Радио: {program.title} — с начала'
+    Game.objects.filter(pk=game.pk).update(**fields)
+    for name, value in fields.items():
+        setattr(game, name, value)
+    log(game, 'sound', text)
+
+
+def radio_state(game: Game, post: str) -> dict:
+    """Что играет фоном на посту: файл и момент включения. Названия программы планшет не получает."""
+    radio = content_of(game).radio
+    program = radio.program(game.radio) if radio and game.radio else None
+    file = program.files.get(post, '') if program else ''
+    return {
+        'file': file,
+        'started_ms': int(game.radio_at.timestamp() * 1000) if file and game.radio_at else None,
+        'volume': radio.volume if radio else 1,
+        'duck': radio.duck if radio else 1,
+    }
+
+
+def radio_master(game: Game) -> dict:
+    radio = content_of(game).radio
+    program = radio.program(game.radio) if radio and game.radio else None
+    titles = content_of(game).titles()
+    return {
+        'key': program.key if program else '',
+        'title': program.title if program else '',
+        'started_ms': int(game.radio_at.timestamp() * 1000) if program and game.radio_at else None,
+        'posts': [titles[p] for p in titles if program and p in program.files],
+    }
+
+
 # --- состояние для страниц --------------------------------------------------------------------
 
 def now_ms() -> int:
@@ -396,6 +439,7 @@ def post_state(game: Game, post: str, *, console_open=None, opened=frozenset(), 
         'range': engine.RADAR_RANGE,
         'audio': channel_state(game, ('all', post)),
         'alarm': alarm_state(game),
+        'radio': radio_state(game, post),
     }
     if post in engine.STATIONS:
         # Закрытый раздел — без единого поля о ракетах: снаружи он «Служебный доступ».
@@ -448,6 +492,7 @@ def master_state(game: Game) -> dict:
         'range': engine.RADAR_RANGE,
         'objects': objects,
         'audio': channel_state(game, content.channels.keys()),
+        'radio': radio_master(game),
         'consoles': consoles,
         'events': events,
         'science': master_science(game),
@@ -458,21 +503,60 @@ def master_state(game: Game) -> dict:
         'alarm': alarm_state(game),
         'meteors': sum(1 for o in game.world.get('objects', []) if o['kind'] == 'meteor'),
         'spectro': spectro_edit(game),
+        'sample_types': sample_types_edit(game),
     }
 
 
 # --- наука: общее -----------------------------------------------------------------------------
 
 def _sci(game: Game) -> loader.Science:
-    """Наука сеанса: из YAML, а спектрометр — с правкой мастера (список минералов и таблицы), если она есть."""
+    """Наука сеанса: из YAML, а спектрометр и типы образцов — с правкой мастера, если она есть."""
     sci = content_of(game).science
-    if not game.spectro:
-        return sci
-    try:
-        spectro = loader.with_minerals(sci.spectrometer, game.spectro)
-    except loader.ContentError:
-        return sci
-    return dataclasses.replace(sci, spectrometer=spectro)
+    if game.spectro:
+        try:
+            sci = dataclasses.replace(sci, spectrometer=loader.with_minerals(sci.spectrometer, game.spectro))
+        except loader.ContentError:
+            pass
+    if game.sample_types:
+        try:
+            sci = dataclasses.replace(sci, sample_types=loader.with_sample_types(sci.sample_types, game.sample_types))
+        except loader.ContentError:
+            pass
+    return sci
+
+
+def sample_types_edit(game: Game) -> dict:
+    """Для правки на пульте: все цвета с текущим типом (пустое название — цвет без типа), правлено ли."""
+    st = _sci(game).sample_types
+    return {'custom': bool(game.sample_types), 'threshold': st.threshold,
+            'rows': [{'color': c.key, 'title': c.title, 'swatch': c.color,
+                      'name': st.types[c.key].name if c.key in st.types else '',
+                      'valuable': c.key in st.types and st.types[c.key].valuable} for c in st.colors]}
+
+
+def set_sample_types(game: Game, data) -> None:
+    """Мастер задаёт типы экземпляров (цвет → тип) на этот сеанс; None — вернуть YAML.
+
+    Меняет форму донесения на планшетах и сверку новых донесений; вердикты поданных остаются.
+    """
+    if data is not None:
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                raise ActionError('Неверные данные') from None
+        try:
+            st = loader.with_sample_types(content_of(game).science.sample_types, data)
+        except loader.ContentError as exc:
+            raise ActionError(str(exc)) from exc
+        data = loader.sample_types_data(st)
+    Game.objects.filter(pk=game.pk).update(sample_types=data or {})
+    game.sample_types = data or {}
+    if data:
+        names = ', '.join(f'{c.title.lower()} — {st.types[c.key].name}' for c in st.colors if c.key in st.types)
+        log(game, 'master', f'Типы образцов изменены на сеанс: {names}')
+    else:
+        log(game, 'master', 'Типы образцов — как в YAML')
 
 
 def spectro_edit(game: Game) -> dict:
@@ -572,6 +656,8 @@ def _report_label(game: Game, r: Report) -> str:
     text = f'{spec.title}, {r.key}, {spec.conclusion(r.conclusion)}'
     if r.value is not None and spec.value:
         text += f', {spec.value.title.lower()} {r.value}'
+    if r.counts:
+        text += f' ({science.counts_text(_sci(game).sample_types, r.counts)})'
     return text
 
 
@@ -609,12 +695,14 @@ def flush_reports(game: Game) -> int:
 
 
 def create_report(game: Game, station: str, kind: str, key: str, conclusion: str, value, signer: str,
-                  replaces: int | None = None) -> Report:
+                  replaces: int | None = None, counts: dict | None = None) -> Report:
+    """Донесение в очередь. Для минералов `counts` — подсчёт экземпляров по цветам {цвет: число}."""
     _station(game, station)
     game = sync(game)
     sci = _sci(game)
     try:
         key, value = science.check_report(sci, kind, key, conclusion, value, signer)
+        counts = science.check_counts(sci.sample_types, counts) if kind == 'minerals' else {}
     except science.ScienceError as exc:
         raise ActionError(str(exc)) from exc
     with transaction.atomic():
@@ -623,8 +711,8 @@ def create_report(game: Game, station: str, kind: str, key: str, conclusion: str
             if not Report.objects.filter(pk=old.pk, status='queued').update(status='withdrawn'):
                 raise ActionError('Прежнее донесение уже ушло, заменить нельзя')
         report = Report.objects.create(
-            game=game, station=station, kind=kind, key=key, conclusion=conclusion, value=value, signer=signer,
-            verdict=science.judge(sci, kind, key, conclusion, value), queued_tick=_tick(game),
+            game=game, station=station, kind=kind, key=key, conclusion=conclusion, value=value, counts=counts,
+            signer=signer, verdict=science.judge(sci, kind, key, conclusion, value, counts), queued_tick=_tick(game),
             number=_next_number(Report, game, station))
     verb = 'заменено' if replaces else 'в очереди'
     log(game, 'report', f'{_title(game, station)}: донесение {verb} — {_report_label(game, report)} ({signer})')
@@ -905,6 +993,7 @@ def science_state(game: Game, station: str, radar: dict, have: str | None = None
     reports = []
     for r in Report.objects.filter(game=game, station=station)[:REPORTS_ON_POST]:
         reports.append({'id': r.pk, 'kind': r.kind, 'key': r.key, 'conclusion': r.conclusion, 'value': r.value,
+                        'counts': r.counts, 'counts_text': science.counts_text(sci.sample_types, r.counts),
                         'signer': r.signer, 'status': r.status,
                         'receipt': sci.receipts[station] if r.status == 'sent' else '',
                         'doc': _report_doc(sci, r, acts)})
@@ -915,6 +1004,11 @@ def science_state(game: Game, station: str, radar: dict, have: str | None = None
         'analyses': analyses,
         'table': [{'color': c.key, 'title': c.title, 'swatch': c.color, 'name': table[c.key].name,
                    'note': table[c.key].note} for c in sci.spectrometer.colors if c.key in table],
+        # Типы экземпляров для донесения «Минералы»: все цвета, name пусто — цвет без типа.
+        # Ценность типов на планшет не отдаётся.
+        'types': [{'color': c.key, 'title': c.title, 'swatch': c.color,
+                   'name': sci.sample_types.types[c.key].name if c.key in sci.sample_types.types else ''}
+                  for c in sci.sample_types.colors],
     }
     seen = {o['id']: o for o in radar['objects']}
     tracked = []
@@ -948,14 +1042,14 @@ def master_science(game: Game) -> dict:
     acts = _matched_acts(game)
     for r in Report.objects.filter(game=game).exclude(status='withdrawn')[:30]:
         spec = sci.kinds[r.kind]
-        truth = science.answer(sci, r.kind, r.key)
+        truth = science.answer(sci, r.kind, r.key, r.counts)
         if r.kind == 'seismic':
             key_title = sci.sectors[r.key].title if r.key in sci.sectors else ''
         elif r.kind == 'objects':
             obj = sci.veil.object(r.key)
             key_title = obj.name if obj else ''
         else:
-            key_title = 'образец'
+            key_title = science.counts_text(sci.sample_types, r.counts) or 'образец'
         right = ''
         if truth:
             right = spec.conclusion(truth[0]) + (f', {truth[1]}' if truth[1] is not None else '')

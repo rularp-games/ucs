@@ -6,7 +6,9 @@
 - Окно связи: открыто `length` шагов из каждых `period`, со сдвигом `shift`, который ставит мастер.
 - Донесение: сервер сверяет вывод (и число, если есть) с ключом из YAML и ставит вердикт
   ok / partial / wrong / unknown (кода нет в ключе). Вердикт видит только мастер.
-- Спектрометр: подсчёт капелек сверяется с составом образца по номеру бирки; вывод считается
+- Донесение «Минералы»: номер образца игроки придумывают сами, в донесение входит подсчёт экземпляров
+  по цветам; вывод сверяется с этим подсчётом и типами образцов (цвет → тип, правит мастер).
+- Спектрометр (на планшетах сейчас скрыт): подсчёт капелек сверяется с составом образца по номеру бирки; вывод считается
   по настоящему составу и таблице расшифровки своей станции, поэтому перебором чисел его не подобрать.
   Цвет вне своей таблицы показывается нейтрально — цвет и число капелек, без пояснений; что в образце
   есть минерал не из таблиц, игроки догадываются сами.
@@ -140,7 +142,7 @@ def reading(spectro, station, sample, counts, shape, *, matched, partner_matched
            'shape': shape_obj.title if shape_obj else '', 'shape_note': shape_obj.note if shape_obj else '',
            'verdict': '', 'verdict_key': '', 'notes': [], 'joint': None}
     if not matched:
-        out['verdict'] = f'Спектр не сходится с образцом №{sample}. Пересчитайте капельки.'
+        out['verdict'] = f'Спектр не сходится с образцом №{sample}. Пересчитайте экземпляры.'
         return out
     composition = spectro.samples[sample]
     key, _ = _assess(spectro, composition, table)
@@ -155,16 +157,64 @@ def reading(spectro, station, sample, counts, shape, *, matched, partner_matched
     return out
 
 
+# --- донесение «Минералы»: подсчёт экземпляров -----------------------------------------------
+
+COUNT_MAX = 99
+
+
+def check_counts(st, counts):
+    """Подсчёт экземпляров по цветам: {цвет: число} для всех цветов. Хотя бы один экземпляр."""
+    clean = {}
+    for c in st.colors:
+        try:
+            n = int((counts or {}).get(c.key, 0) or 0)
+        except (TypeError, ValueError):
+            raise ScienceError('Число экземпляров: введите число') from None
+        if not 0 <= n <= COUNT_MAX:
+            raise ScienceError(f'Число экземпляров: от 0 до {COUNT_MAX}')
+        clean[c.key] = n
+    if not sum(clean.values()):
+        raise ScienceError('Отметьте хотя бы один экземпляр')
+    return clean
+
+
+def counts_answer(st, counts):
+    """Правильный вывод по подсчёту: unknown — есть экземпляры цвета без типа; иначе promising или barren
+    по доле ценных экземпляров среди всех."""
+    total = sum(counts.values())
+    if not total:
+        return None
+    if any(n and c not in st.types for c, n in counts.items()):
+        return 'unknown'
+    valuable = sum(n for c, n in counts.items() if n and st.types[c].valuable)
+    return 'promising' if valuable / total >= st.threshold else 'barren'
+
+
+def counts_text(st, counts):
+    """«Титан — 3, Золото — 2»: по текущим типам; цвет без типа — названием цвета."""
+    parts = []
+    for c in st.colors:
+        n = counts.get(c.key, 0)
+        if n:
+            t = st.types.get(c.key)
+            parts.append(f'{t.name if t else c.title} — {n}')
+    return ', '.join(parts)
+
+
 # --- донесения -------------------------------------------------------------------------------
 
 def object_answer(veil, obj):
     return ('danger' if obj.speed >= veil.danger_speed else 'safe'), obj.speed
 
 
-def answer(sci, kind, key):
-    """Ключ к донесению: (вывод, число или None) или None, если кода нет в ключе."""
+def answer(sci, kind, key, counts=None):
+    """Ключ к донесению: (вывод, число или None) или None, если кода нет в ключе.
+
+    Минералы сверяются не с номером образца, а с подсчётом экземпляров в самом донесении.
+    """
     if kind == 'minerals':
-        return (sample_answer(sci.spectrometer, key), None) if key in sci.spectrometer.samples else None
+        truth = counts_answer(sci.sample_types, counts) if counts else None
+        return (truth, None) if truth else None
     if kind == 'seismic':
         sector = sci.sectors.get(key)
         return (sector.answer, None) if sector else None
@@ -174,10 +224,10 @@ def answer(sci, kind, key):
     return None
 
 
-def judge(sci, kind, key, conclusion, value=None):
+def judge(sci, kind, key, conclusion, value=None, counts=None):
     """Вердикт сервера: ok, partial, wrong или unknown (кода нет в ключе)."""
     spec = sci.kinds[kind]
-    truth = answer(sci, kind, key)
+    truth = answer(sci, kind, key, counts)
     if truth is None:
         return 'unknown'
     right, right_value = truth

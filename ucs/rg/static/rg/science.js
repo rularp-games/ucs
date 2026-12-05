@@ -1,4 +1,7 @@
 /* Научные вкладки планшета станции «Родиния-1»: донесения, спектрометр, наведение, интерферометр.
+ * Вкладки спектрометра, наведения и интерферометра на планшете сейчас скрыты (кнопок в post.html нет).
+ * В донесении «Минералы» номер образца игроки придумывают сами и вводят подсчёт экземпляров по типам
+ * (типы — `docs.types`, цвет → тип задаёт мастер).
  *
  * RgScience.init({cfg, url: function (op) {...}, post: function (url, data) -> Promise(json|null),
  *                 show: function (tab), toast: function (text)});
@@ -130,9 +133,11 @@
   function sign(list) { return list.map(function (v) { return v + ' ____'; }).join(', '); }
 
   // --- донесения -----------------------------------------------------------------------------
-  var rep = {step: 'kind', kind: null, code: '', concl: null, value: '', signer: null, replaces: null};
+  var rep = {step: 'kind', kind: null, code: '', counts: {}, concl: null, value: '', signer: null, replaces: null};
   function repSteps() {
-    var k = kindOf(rep.kind), s = ['kind', 'code', 'concl'];
+    var k = kindOf(rep.kind), s = ['kind', 'code'];
+    if (rep.kind === 'minerals') s.push('count');
+    s.push('concl');
     if (k && k.value) s.push('value');
     s.push('sign');
     return s;
@@ -141,6 +146,7 @@
     var k = kindOf(rep.kind);
     if (step === 'kind') return !!k;
     if (step === 'code') return k && rep.code.length === slots(k.code);
+    if (step === 'count') return countTotal() > 0;
     if (step === 'concl') return !!rep.concl;
     if (step === 'value') return rep.value.length > 0;
     if (step === 'sign') return !!rep.signer;
@@ -152,31 +158,78 @@
     renderRep();
   }
   function repReset() {
-    rep = {step: 'kind', kind: null, code: '', concl: null, value: '', signer: rep.signer, replaces: null};
+    rep = {step: 'kind', kind: null, code: '', counts: {}, concl: null, value: '', signer: rep.signer, replaces: null};
     renderRep();
   }
-  function renderRep() {
-    var k = kindOf(rep.kind), step = rep.step, parts = [];
+  // Типы экземпляров: все цвета, name — тип от мастера, пусто — цвет без типа (показывается цветом).
+  function sampleTypes() {
+    return docs && docs.types ? docs.types : CFG.colors.map(function (c) {
+      return {color: c.key, title: c.title, swatch: c.color, name: ''};
+    });
+  }
+  function countTotal() {
+    var n = 0;
+    Object.keys(rep.counts).forEach(function (c) { n += rep.counts[c] || 0; });
+    return n;
+  }
+  function countsText(counts) {
+    return sampleTypes().filter(function (t) { return counts[t.color]; }).map(function (t) {
+      return (t.name || t.title) + ' — ' + counts[t.color];
+    }).join(', ');
+  }
+  function renderCountRows() {
+    var box = $('rep-counts');
+    box.innerHTML = '';
+    sampleTypes().forEach(function (t) {
+      var row = el('div', 'count-row');
+      var name = el('span', 'cname');
+      var sw = el('i', 'sw'); sw.style.background = t.swatch;
+      name.appendChild(sw); name.appendChild(document.createTextNode(t.name || t.title));
+      var n = el('b', 'mono', String(rep.counts[t.color] || 0));
+      function set(v) {
+        rep.counts[t.color] = Math.max(0, Math.min(99, v));
+        n.textContent = rep.counts[t.color];
+        $('rep-next').disabled = !repReady(rep.step);
+        renderSummary();
+      }
+      row.appendChild(name);
+      row.appendChild(button('−', '', function () { set((rep.counts[t.color] || 0) - 1); }));
+      row.appendChild(n);
+      row.appendChild(button('+', '', function () { set((rep.counts[t.color] || 0) + 1); }));
+      box.appendChild(row);
+    });
+  }
+  function renderSummary() {
+    var k = kindOf(rep.kind), parts = [];
     if (rep.replaces) parts.push('Замена донесения');
     if (k) {
       parts.push(k.title);
       if (rep.code) parts.push(fill(k.code, rep.code));
+      if (rep.kind === 'minerals' && countTotal()) parts.push(countsText(rep.counts));
       if (rep.concl) parts.push(conclusionTitle(k, rep.concl));
       if (k.value && rep.value) parts.push(k.value.title + ': ' + rep.value);
       if (rep.signer) parts.push(rep.signer);
     }
     $('rep-summary').textContent = parts.join(' · ');
+  }
+  function renderRep() {
+    var k = kindOf(rep.kind), step = rep.step;
+    renderSummary();
     $('rep-title').textContent = {
-      kind: 'Что сообщаем на поверхность', code: k ? k.code_title : '', concl: 'Вывод',
-      value: k && k.value ? k.value.title : '', sign: 'Кто отправляет'
+      kind: 'Что сообщаем на поверхность',
+      code: k ? k.code_title + (rep.kind === 'minerals' ? ' — придумайте сами' : '') : '',
+      count: 'Образец №' + (k ? fill(k.code, rep.code) : '') + ': сколько экземпляров каждого типа',
+      concl: 'Вывод', value: k && k.value ? k.value.title : '', sign: 'Кто отправляет'
     }[step];
     $('rep-kinds').hidden = step !== 'kind';
     $('rep-code-box').hidden = step !== 'code';
+    $('rep-count-box').hidden = step !== 'count';
+    if (step === 'count') renderCountRows();
     $('rep-concl').hidden = step !== 'concl';
     $('rep-value-box').hidden = step !== 'value';
     $('rep-signers').hidden = step !== 'sign';
     tiles($('rep-kinds'), CFG.kinds.map(function (x) { return [x.key, x.title]; }), rep.kind, function (key) {
-      if (rep.kind !== key) { rep.code = ''; rep.concl = null; rep.value = ''; }
+      if (rep.kind !== key) { rep.code = ''; rep.counts = {}; rep.concl = null; rep.value = ''; }
       rep.kind = key; repGo(1);
     });
     if (k) {
@@ -196,6 +249,9 @@
     var k = kindOf(rep.kind);
     var data = {kind: rep.kind, key: fill(k.code, rep.code), conclusion: rep.concl, signer: rep.signer};
     if (k.value) data.value = rep.value;
+    if (rep.kind === 'minerals') {
+      sampleTypes().forEach(function (t) { data['c_' + t.color] = rep.counts[t.color] || 0; });
+    }
     if (rep.replaces) data.replaces = rep.replaces;
     $('rep-next').disabled = true;
     send('report', data).then(function (j) {
@@ -205,7 +261,8 @@
   }
   function prefill(kind, code) {
     var k = kindOf(kind);
-    rep = {step: 'concl', kind: kind, code: digitsOf(k.code, code), concl: null, value: '', signer: rep.signer, replaces: null};
+    rep = {step: kind === 'minerals' ? 'count' : 'concl', kind: kind, code: digitsOf(k.code, code), counts: {},
+           concl: null, value: '', signer: rep.signer, replaces: null};
     renderRep();
     O.show('reports');
   }
@@ -220,7 +277,7 @@
       var when = d.time + (r.status === 'sent' && d.sent_time ? ' → отпр. ' + d.sent_time : '');
       paperHead(li, P.title, d.no, P.grif, [P.form, when,
         ({queued: 'в очереди, ждёт окна связи', sent: 'отправлено', withdrawn: 'отозвано'})[r.status]]);
-      var body = k.title + ' · ' + r.key + ' · ' + conclusionTitle(k, r.conclusion);
+      var body = k.title + ' · ' + r.key + (r.counts_text ? ' · ' + r.counts_text : '') + ' · ' + conclusionTitle(k, r.conclusion);
       if (k.value && r.value !== null) body += ' · ' + k.value.title.toLowerCase() + ' ' + r.value;
       li.appendChild(el('b', 'p-body', body));
       li.appendChild(el('div', 'p-foot', ['Подписал: ' + r.signer, d.attach ? 'Прил.: ' + d.attach : '', d.out]
@@ -233,7 +290,8 @@
         });
         row.appendChild(w);
         row.appendChild(button('Заменить', '', function () {
-          rep = {step: 'concl', kind: r.kind, code: digitsOf(k.code, r.key), concl: r.conclusion,
+          rep = {step: 'concl', kind: r.kind, code: digitsOf(k.code, r.key), counts: Object.assign({}, r.counts || {}),
+                 concl: r.conclusion,
                  value: r.value === null ? '' : String(r.value), signer: r.signer, replaces: r.id};
           renderRep();
         }));
@@ -298,7 +356,7 @@
     drawSpectrum(res);
     var box = $('sp-result');
     box.innerHTML = '';
-    if (!res) { box.appendChild(el('p', 'dim', 'Вскройте образец в крагах, посчитайте капельки и введите подсчёт слева.')); $('sp-report').hidden = true; return; }
+    if (!res) { box.appendChild(el('p', 'dim', 'Вскройте образец в крагах, посчитайте экземпляры и введите подсчёт слева.')); $('sp-report').hidden = true; return; }
     var P = CFG.paper.analysis, d = res.doc || {}, paper = el('div', 'paper');
     paperHead(paper, P.title, d.no, P.grif, [P.form, d.time, 'образец №' + res.sample, res.shape]);
     if (res.matched) {
@@ -308,7 +366,7 @@
         var li = el('li');
         var sw = el('i', 'sw'); sw.style.background = b.swatch;
         li.appendChild(sw);
-        // Цвет вне своей таблицы — только цвет и число капелек, без пояснений.
+        // Цвет вне своей таблицы — только цвет и число экземпляров, без пояснений.
         li.appendChild(document.createTextNode(b.title + ' — ' + b.count + (b.name ? ': ' + b.name : '')));
         ul.appendChild(li);
       });
@@ -552,6 +610,7 @@
       if (docs.reports.some(function (r) { return r.status === 'sent' && was[r.id] === 'queued'; })) beep('ok');
     }
     renderReports(docs.reports);
+    if (changed('types', docs.types) && rep.step === 'count') renderRep();   // мастер поменял типы
     renderAnalyses(docs.analyses);
     renderTable(docs.table);
     renderTracked(s.tracked, s.tick);

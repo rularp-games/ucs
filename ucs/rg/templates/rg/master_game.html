@@ -75,6 +75,8 @@
   .sp-edit input[type=text] { min-height: 36px; width: 100%; }
   .sp-edit select { min-height: 36px; }
   .sp-edit td { vertical-align: middle; }
+  .sp-edit .sw { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35);
+                 vertical-align: middle; }
   .toast { position: fixed; right: 14px; bottom: 14px; background: #3a1712; border: 1px solid var(--warn); color: #ffe9e6;
            padding: 10px 16px; border-radius: 10px; z-index: 30; max-width: 80vw; }
 {% endblock %}
@@ -234,7 +236,7 @@
       <table class="reports">
         <tbody id="reports"></tbody>
       </table>
-      <p class="dim" id="reports-empty" style="margin: 6px 0 0;">Донесений нет. Вердикт ставит сервер по ключу из YAML, мастер может его поправить. Новость — кнопкой в строке донесения.</p>
+      <p class="dim" id="reports-empty" style="margin: 6px 0 0;">Донесений нет. Вердикт ставит сервер: по ключу из YAML, а у минералов — по подсчёту экземпляров и типам образцов; мастер может его поправить. Новость — кнопкой в строке донесения.</p>
     </section>
 
     <section class="panel">
@@ -248,6 +250,15 @@
         </tbody>
       </table>
       <div class="row" style="margin: 8px 0;"><button class="danger" data-op="stop:all">Тишина везде</button></div>
+      {% if content.radio.programs %}
+      <h3 style="margin: 10px 0 4px;">Радио (фон)</h3>
+      <p class="ch-now" id="radio-now" style="margin: 0 0 6px;">—</p>
+      <div class="row" id="radio-btns">
+        {% for p in content.radio.programs %}<button class="small" data-op="radio:{{ p.key }}" data-radio="{{ p.key }}">{{ p.title }}</button>{% endfor %}
+        <button class="small" data-op="radio:off">■ Выкл.</button>
+      </div>
+      <p class="dim" style="margin: 6px 0; font-size: 13px;">По кругу, с начала по нажатию. Оповещения звучат поверх: радио на это время приглушается. «Тишина» радио не выключает.</p>
+      {% endif %}
       <details>
         <summary style="min-height: 40px; display: flex; align-items: center; cursor: pointer;">Все оповещения</summary>
         <table class="sounds">
@@ -305,27 +316,42 @@
 
     <section class="panel">
       <h2>Наука</h2>
-      <div>
+      <div class="sp-edit">
+        <div class="row" style="justify-content: space-between;">
+          <h3 style="font-size: 15px; margin: 0;">Типы образцов <span class="dim" id="st-custom"></span></h3>
+          <span class="warn" id="st-dirty" hidden>не сохранено</span>
+        </div>
+        <p class="dim" style="margin: 4px 0; font-size: 13px;">Какой цвет экземпляра какой тип — для донесения «Минералы». На этот сеанс: форма на планшетах обновится сама, новые донесения сверяются по этим типам. Цвет без названия на планшете — просто цвет; если такие экземпляры есть в подсчёте, верный вывод — «Требует доизучения». Образец перспективен, если ценных экземпляров не меньше <span id="st-threshold"></span>% от всех.</p>
+        <table><thead><tr><th>Цвет</th><th>Тип</th><th>Ценный</th></tr></thead>
+          <tbody id="st-rows"></tbody></table>
+        <div class="row" style="margin-top: 6px;">
+          <button class="primary" id="st-save">Сохранить</button>
+          <button id="st-cancel">Отменить правку</button>
+          <button class="small" data-op="types:reset">Как в YAML</button>
+        </div>
+      </div>
+      {# Интерферометр, спектрометр и акты анализа: вкладок на планшетах сейчас нет, блоки скрыты. #}
+      <div hidden>
         <h3 style="font-size: 15px; margin: 0 0 6px;">Интерферометр <span class="dim" id="joint-count"></span></h3>
         <p id="joint-state" style="margin: 0 0 6px;">Сеансов не было.</p>
         <div class="row"><button class="small danger" data-op="science:session_abort" id="joint-abort" hidden>Сорвать сеанс</button></div>
       </div>
-      <div class="sci-sub">
+      <div class="sci-sub" hidden>
         <h3>Спектрометр <span class="dim" id="spectro-sum"></span></h3>
         <table><thead><tr><th>№</th><th>Ключ</th>{% for p in content.posts %}{% if p.kind == 'station' %}<th>{{ p.title }}</th>{% endif %}{% endfor %}<th></th></tr></thead>
           <tbody id="samples"></tbody></table>
       </div>
-      <div class="sci-sub">
+      <div class="sci-sub" hidden>
         <h3>Акты анализа <span class="dim">последние, полностью</span></h3>
         <div class="papers" id="papers"></div>
         <p class="dim" id="papers-empty" style="margin: 0;">Анализов не было.</p>
       </div>
-      <div class="sci-sub sp-edit">
+      <div class="sci-sub sp-edit" hidden>
         <div class="row" style="justify-content: space-between;">
           <h3 style="margin: 0;">Минералы и таблицы станций <span class="dim" id="sp-custom"></span></h3>
           <span class="warn" id="sp-dirty" hidden>не сохранено</span>
         </div>
-        <p class="dim" style="margin: 4px 0; font-size: 13px;">На этот сеанс. Меняет анализы и сверку донесений с ключом с этого момента; таблица на планшете обновится сама. Цвет без минерала станция видит только цветом и числом капелек.</p>
+        <p class="dim" style="margin: 4px 0; font-size: 13px;">На этот сеанс. Меняет анализы и сверку донесений с ключом с этого момента; таблица на планшете обновится сама. Цвет без минерала станция видит только цветом и числом экземпляров.</p>
         <table><thead><tr><th>Ключ</th><th>Минерал</th><th>Ценная руда</th><th>Пометка</th><th></th></tr></thead>
           <tbody id="sp-minerals"></tbody></table>
         <div class="row" style="margin: 6px 0;"><button class="small" id="sp-add">+ минерал</button></div>
@@ -365,7 +391,8 @@
   var range = 1500, selected = null, state = null, seenAlert = null, sig = {};
   var CUP_FORMS = JSON.parse($('cup-forms').textContent);
   var CONFIRM = {'link:down': 'Точно оборвать связь?', 'strike:on': 'Точно включить наземную цель?',
-                 'fuel:burn': 'Точно: аварийный расход?', 'spectro:reset': 'Точно вернуть YAML?'};
+                 'fuel:burn': 'Точно: аварийный расход?', 'spectro:reset': 'Точно вернуть YAML?',
+                 'types:reset': 'Точно вернуть YAML?'};
 
   function toast(text) {
     var el = $('toast'); el.textContent = text; el.hidden = false;
@@ -382,6 +409,20 @@
         return j;
       })
       .catch(function () { toast('Нет связи с сервером'); });
+  }
+
+  function applyRadio(r, nowMs) {
+    var el = $('radio-now');
+    if (!el || !r) return;
+    if (!r.key) { el.textContent = 'выключено'; }
+    else {
+      var sec = Math.max(0, Math.round((nowMs - r.started_ms) / 1000));
+      el.textContent = r.title + ' · ' + Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2) +
+                       (r.posts.length ? ' · ' + r.posts.join(', ') : '');
+    }
+    document.querySelectorAll('#radio-btns [data-radio]').forEach(function (b) {
+      b.classList.toggle('primary', b.dataset.radio === r.key);
+    });
   }
 
   document.addEventListener('click', function (e) {
@@ -404,6 +445,7 @@
     if (b.dataset.key2) { act({op: 'console:' + b.dataset.key2 + ':key2', code: $('key2-' + b.dataset.key2).value}); return; }
     if (b.dataset.op) {
       if (b.dataset.op === 'spectro:reset') spDirty(false);
+      if (b.dataset.op === 'types:reset') stDirty(false);
       act({op: b.dataset.op});
     }
     else if (b.dataset.range) { range = +b.dataset.range; if (state) apply(state); }
@@ -645,10 +687,12 @@
       var sec = Math.max(0, Math.round((s.now_ms - ch.started_ms) / 1000));
       el.textContent = ch.title + ' · ' + Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2);
     });
+    applyRadio(s.radio, s.now_ms);
     applyScience(s.science);
     applyCup(s);
     applyFuel(s);
     renderSpectro(s.spectro);
+    renderTypes(s.sample_types);
     Object.keys(s.consoles).forEach(function (st) {
       var el = $('rockets-' + st); if (el) el.textContent = s.consoles[st].rockets;
       var sk = $('strike-' + st), k = s.consoles[st].strike;
@@ -772,6 +816,40 @@
     });
   });
   $('sp-cancel').addEventListener('click', function () { spDirty(false); sig.spectro = null; if (state) renderSpectro(state.spectro); });
+
+  // --- типы образцов: цвет → тип (правка на сеанс) ------------------------------------------
+  var st = {rows: null, dirty: false};
+  function stDirty(on) { st.dirty = on; $('st-dirty').hidden = !on; }
+  function renderTypes(x) {
+    if (!x || st.dirty || !changed('sample_types', x)) return;
+    st.rows = JSON.parse(JSON.stringify(x.rows));
+    $('st-custom').textContent = x.custom ? '· правлено на сеанс' : '· как в YAML';
+    $('st-threshold').textContent = Math.round(x.threshold * 100);
+    var tb = $('st-rows'); tb.innerHTML = '';
+    st.rows.forEach(function (r) {
+      var tr = document.createElement('tr');
+      var c = cell(tr, '');
+      var sw = document.createElement('i'); sw.className = 'sw'; sw.style.background = r.swatch;
+      c.appendChild(sw); c.appendChild(document.createTextNode(' ' + r.title));
+      var name = document.createElement('input'); name.type = 'text'; name.value = r.name; name.maxLength = 60;
+      name.placeholder = 'без типа';
+      name.addEventListener('input', function () { r.name = name.value; stDirty(true); });
+      cell(tr, '').appendChild(name);
+      var v = document.createElement('input'); v.type = 'checkbox'; v.checked = !!r.valuable;
+      v.addEventListener('change', function () { r.valuable = v.checked; stDirty(true); });
+      cell(tr, '').appendChild(v);
+      tb.appendChild(tr);
+    });
+  }
+  $('st-save').addEventListener('click', function () {
+    if (!st.rows) return;
+    var types = {};
+    st.rows.forEach(function (r) { if (r.name.trim()) types[r.color] = {name: r.name, valuable: r.valuable}; });
+    act({op: 'types:save', data: JSON.stringify({types: types})}).then(function (j) {
+      if (j && j.ok) { stDirty(false); sig.sample_types = null; if (j.sample_types) renderTypes(j.sample_types); toast('Типы образцов сохранены'); }
+    });
+  });
+  $('st-cancel').addEventListener('click', function () { stDirty(false); sig.sample_types = null; if (state) renderTypes(state.sample_types); });
 
   function poll() {
     fetch(URLS.state, {credentials: 'same-origin', cache: 'no-store'})
