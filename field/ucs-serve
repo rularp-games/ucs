@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Сервер игры для полевой сети larp_net: http://10.42.0.1:8000/ls/
+# Перед запуском нужна включённая сеть: field/larp-net up
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+HOST=${LS_FIELD_HOST:-10.42.0.1}
+PORT=${LS_FIELD_PORT:-8000}
+
+export DJANGO_SETTINGS_MODULE=ucs.settings_ls_field
+export LS_FIELD_HOST=$HOST LS_FIELD_PORT=$PORT
+export PYTHONDONTWRITEBYTECODE=1
+
+if ! ip -4 addr show | grep -q "inet $HOST/"; then
+  echo "Адреса $HOST на ноутбуке нет — сначала field/larp-net up" >&2
+  exit 1
+fi
+
+cd "$ROOT/ucs"
+"$ROOT/.venv/bin/python" manage.py migrate --noinput
+echo "Сервер игры: http://$HOST:$PORT/ls/"
+# Пока сервер работает, ноутбук не засыпает, в том числе от закрытой крышки:
+# во сне пропадают и сайт, и раздача адресов.
+exec systemd-inhibit --what=sleep:idle:handle-lid-switch --who=ucs-serve \
+  --why="Сервер игры для larp_net" \
+  "$ROOT/.venv/bin/python" manage.py runserver --noreload "$HOST:$PORT"

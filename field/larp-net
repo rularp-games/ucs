@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Полевая сеть larp_net: ноутбук раздаёт адреса (DHCP) и имена (DNS) в Ethernet,
+# к которому подключена точка доступа. Если у ноутбука есть интернет (например,
+# по Wi-Fi с телефона), он раздаётся дальше через NAT.
+#
+#   larp-net up       включить DHCP/DNS/NAT на Ethernet
+#   larp-net down     выключить
+#   larp-net status   состояние и выданные адреса
+#   larp-net reset    перезагрузить драйвер карты, если она зависла
+#
+# Переменные: LARP_IF (интерфейс, по умолчанию enp0s31f6),
+#             LARP_ADDR (адрес ноутбука, по умолчанию 10.42.0.1/24).
+set -euo pipefail
+
+CON=larp_net
+IFACE=${LARP_IF:-enp0s31f6}
+ADDR=${LARP_ADDR:-10.42.0.1/24}
+IP=${ADDR%/*}
+DNSMASQ_CONF=/etc/NetworkManager/dnsmasq-shared.d/larp_net.conf
+LEASES=/var/lib/NetworkManager/dnsmasq-${IFACE}.leases
+
+# Docker ставит политику FORWARD DROP; без этих правил интернет в сеть не пройдёт.
+FW_RULES=(
+  "-i $IFACE -j ACCEPT"
+  "-o $IFACE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+)
+
+ensure_profile() {
+  if ! nmcli -t -f NAME con show | grep -qx "$CON"; then
+    sudo nmcli con add type ethernet con-name "$CON" ifname "$IFACE" \
+      ipv4.method shared ipv4.addresses "$ADDR" ipv6.method disabled \
+      connection.autoconnect no >/dev/null
+  else
+    sudo nmcli con modify "$CON" connection.interface-name "$IFACE" \
+      ipv4.method shared ipv4.addresses "$ADDR" ipv6.method disabled \
+      connection.autoconnect no
+  fi
+  # Имя unifi нужно точке UniFi, чтобы найти контроллер (http://unifi:8080/inform),
+  # larp.lan — короткое имя сервера игры.
+  # no-ping: без него dnsmasq пингует адрес 3 с перед ответом, а udhcpc в точках
+  # (TP-Link EAP225) ждёт ответа примерно столько же и не успевает его принять.
+  sudo tee "$DNSMASQ_CONF" >/dev/null <<EOF
+no-ping
+dhcp-authoritative
+address=/unifi/$IP
+address=/larp.lan/$IP
+EOF
+}
+
+fw_add() {
+  iptables_has_docker_user || return 0
+  local r
+  for r in "${FW_RULES[@]}"; do
+    # shellcheck disable=SC2086
+    sudo iptables -C DOCKER-USER $r 2>/dev/null || sudo iptables -I DOCKER-USER $r
+  done
+}
+
+fw_del() {
+  iptables_has_docker_user || return 0
+  local r
+  for r in "${FW_RULES[@]}"; do
+    # shellcheck disable=SC2086
+    while sudo iptables -C DOCKER-USER $r 2>/dev/null; do sudo iptables -D DOCKER-USER $r; done
+  done
+}
+
+iptables_has_docker_user() { sudo iptables -n -L DOCKER-USER >/dev/null 2>&1; }
+
+cmd_up() {
+  ensure_profile
+  sudo nmcli con up "$CON" >/dev/null
+  # С включённым EEE (Energy Efficient Ethernet) карта e1000e теряет пакеты
+  # к EAP225: TCP и TLS к точке рвутся, веб-интерфейс не загружается.
+  sudo ethtool --set-eee "$IFACE" eee off 2>/dev/null || true
+  # С аппаратной нарезкой и контрольными суммами e1000e (Intel I219) ловит
+  # «Detected Hardware Unit Hang»: очередь отправки встаёт, DHCP-ответы не уходят.
+  sudo ethtool -K "$IFACE" tso off gso off tx off rx off 2>/dev/null || true
+  fw_add
+  echo "larp_net включена: $IFACE, ноутбук $IP"
+}
+
+cmd_down() {
+  if nmcli -t -f NAME con show --active | grep -qx "$CON"; then
+    sudo nmcli con down "$CON" >/dev/null
+  fi
+  fw_del
+  echo "larp_net выключена"
+}
+
+cmd_status() {
+  if nmcli -t -f NAME con show --active | grep -qx "$CON"; then
+    echo "larp_net: включена ($IFACE, $(ip -br -4 addr show "$IFACE" | awk '{print $3}'))"
+  else
+    echo "larp_net: выключена"
+  fi
+  # Каталог NetworkManager закрыт для пользователя, поэтому проверка через sudo.
+  if sudo test -s "$LEASES"; then
+    echo "Выданные адреса:"
+    sudo awk '{printf "  %-15s %s  %s\n", $3, $2, $4}' "$LEASES"
+  fi
+  local hangs
+  hangs=$(journalctl -k --since -2min --no-pager 2>/dev/null | grep -c "$IFACE: Detected Hardware Unit Hang" || true)
+  if (( hangs > 0 )); then
+    echo "ВНИМАНИЕ: карта $IFACE зависала за последние 2 минуты ($hangs раз) — larp-net reset"
+  fi
+}
+
+cmd_reset() {
+  local driver
+  driver=$(ethtool -i "$IFACE" 2>/dev/null | awk '/^driver:/{print $2}')
+  [[ -n $driver ]] || { echo "Не удалось определить драйвер $IFACE" >&2; exit 1; }
+  sudo modprobe -r "$driver"
+  sleep 2
+  sudo modprobe "$driver"
+  # Ждём, пока интерфейс появится и поднимется линк.
+  for _ in $(seq 20); do
+    [[ $(cat "/sys/class/net/$IFACE/carrier" 2>/dev/null) == 1 ]] && break
+    sleep 1
+  done
+  cmd_up
+}
+
+case ${1:-} in
+  up) cmd_up ;;
+  down) cmd_down ;;
+  status) cmd_status ;;
+  reset) cmd_reset ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
