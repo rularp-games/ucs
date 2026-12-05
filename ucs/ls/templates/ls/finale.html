@@ -64,7 +64,7 @@
   <p class="line">{{ tech_note }}</p>
   <p class="dim" style="margin:8px 0 0">Работы закрыты. Ждите следующего шага.</p>
 </section>
-<section class="panel step" data-step="task"{% if finale.phase != 'task' %} hidden{% endif %}>
+<section class="panel step" data-step="task lost open"{% if finale.phase != 'task' and finale.phase != 'lost' and finale.phase != 'open' %} hidden{% endif %}>
   <h3>Получена боевая задача</h3>
   {% for line in task_lines %}<p class="line">{{ line }}</p>{% endfor %}
 </section>

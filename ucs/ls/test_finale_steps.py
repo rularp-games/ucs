@@ -78,8 +78,8 @@ class FinaleStepServiceTests(TestCase):
         expect = {
             'brief': {'link': 'есть', 'channel': 'закрыт', 'task': 'ожидается', 'iff': 'норма'},
             'task': {'link': 'есть', 'task': 'получена: объект 417, станция, L4'},
-            'lost': {'link': 'потеряна', 'channel': 'открыт: говорить вслух', 'iff': 'ошибка: ограничитель недоступен'},
-            'open': {'choice': 'открыт · выбор не сделан', 'channel': 'открыт: говорить вслух'},
+            'lost': {'link': 'потеряна', 'channel': 'открыт', 'iff': 'ошибка: ограничитель недоступен'},
+            'open': {'choice': 'открыт · выбор не сделан', 'channel': 'открыт'},
             'locked': {'choice': 'зафиксирован: выбора нет', 'confirm': 'не требуется'},
             'resolved': {'link': 'восстановлена', 'task': 'не выполнена', 'iff': 'восстановлено'},
         }
@@ -136,12 +136,12 @@ class FinaleStepPagesTests(TestCase):
         self.assertIn('Состояние систем', html)
         self.assertTrue(self.visible(html, 'data-step="brief"'))
         self.assertIn('Режим ручного управления временный.', html)
-        self.assertFalse(self.visible(html, 'data-step="task"'))
+        self.assertFalse(self.visible(html, 'data-step="task lost open"'))
         self.assertNotIn('name="action"', html)
 
         finale_to(self.game, 'task')
         html = self.screen()
-        self.assertTrue(self.visible(html, 'data-step="task"'))
+        self.assertTrue(self.visible(html, 'data-step="task lost open"'))
         for line in ('объект четыре-один-семь', 'Позиция L4', 'Транспондер отсутствует', 'Тепловые сигнатуры',
                      'Приказ: поражение', 'Пуск по личному подтверждению'):
             self.assertIn(line, html)
@@ -152,14 +152,15 @@ class FinaleStepPagesTests(TestCase):
         self.assertIn('Потеряно соединение со спутниками. Всем.', html)
         self.assertIn('Ошибка опознания «свой–чужой»', html)
         self.assertTrue(self.visible(html, 'class="panel channel"'))
-        self.assertIn('Межбортовой канал открыт: экипажи могут говорить между собой вслух.', html)
-        self.assertIn('Маски не надевать, к соседям не поворачиваться.', html)
+        self.assertIn('Ошибка системы связи. Ограничитель связи между экипажами не функционирует.', html)
+        self.assertTrue(self.visible(html, 'data-step="task lost open"'))                      # задача остаётся на экране
         self.assertNotIn('name="action"', html)
 
         finale_to(self.game, 'open')
         html = self.screen()
         self.assertIn('Сохранить выбор', html)
         self.assertTrue(self.visible(html, 'class="panel channel"'))
+        self.assertTrue(self.visible(html, 'data-step="task lost open"'))
         for action in ('station', 'self', 'board', 'turn', 'refuse'):
             self.assertIn(f'value="{action}"', html)
 
@@ -170,6 +171,7 @@ class FinaleStepPagesTests(TestCase):
         html = self.screen()
         self.assertIn('Выбор зафиксирован', html)
         self.assertIn('name="sure" value="yes" required', html)
+        self.assertFalse(self.visible(html, 'data-step="task lost open"'))   # после фиксации задачи нет
 
         finale_to(self.game, 'resolved')
         html = self.screen()

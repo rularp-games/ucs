@@ -93,7 +93,7 @@ class NoRadioTests(TestCase):
     def test_finale_talk_is_voice_without_devices(self):
         finale_to(self.game, 'lost')
         html = self.client.get(reverse('ls:finale')).content.decode()
-        self.assertIn('Межбортовой канал открыт', html)
+        self.assertIn('Ограничитель связи между экипажами не функционирует', html)
         self.assertIn('без устройств', html)
 
     def test_master_pages(self):
