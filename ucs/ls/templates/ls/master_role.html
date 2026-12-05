@@ -17,7 +17,7 @@ delivery), extras (id, minute, text, receivers), dossier (part, title, minute, t
 {% endblock %}
 {% block content %}
 <p><a href="{% url 'ls:master_materials' game.pk %}">&larr; Вводные и данные игроков</a> · <a href="{% url 'ls:master_game' game.pk %}">{{ game.title }}</a></p>
-<h2>Вводная: {{ player.callsign }} <span class="dim">· {{ name }} ({{ player.get_gender_display }}) · {{ player.flight.name }}</span></h2>
+<h2>Вводная: {{ player.callsign }} <span class="dim">· {{ name }} ({{ player.get_gender_display }})</span></h2>
 <div class="mm-head" style="margin-bottom:12px">
   <a class="btn primary" href="{% url 'ls:master_player' game.pk player.pk %}">Данные игрока: что уже получено</a>
   <span class="dim mono">игровое время {{ minutes }}</span>

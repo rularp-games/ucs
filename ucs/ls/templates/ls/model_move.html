@@ -1,6 +1,6 @@
 {% extends "ls/model_base.html" %}
 {% load l10n %}
-{% block instruction %}Удерживайте шарик между красными метками. Кнопки ← и → наклоняют планку, отпущенная планка сама выравнивается.{% if task.physics.warn %} Перед толчком мигает стрелка: толкнёт в её сторону.{% endif %}{% endblock %}
+{% block instruction %}Удерживайте шарик между красными метками. Кнопки ← и → наклоняют планку, отпущенная планка сама выравнивается.{% if task.physics.warn %} Перед толчком мигает стрелка: толкнёт в её сторону.{% endif %}{% if task.physics.glitch %} Пока планка мерцает, идёт сбой тяги: управление работает иначе.{% endif %}{% endblock %}
 {% block model_style %}
   .rig { width: 100%; max-width: 720px; display: block; background: #070b11; border: 1px solid var(--line); border-radius: 4px; }
   .rig .plank { fill: #2a3a52; stroke: var(--accent); stroke-width: 1; }
@@ -16,6 +16,7 @@
   .rig .warn.on { animation: blink .25s steps(2) infinite; }
   @keyframes blink { 0% { opacity: 1; } 100% { opacity: .1; } }
   .timer { font: 600 32px ui-monospace, monospace; }
+  .glitch-note { margin: 0 0 10px; font-size: 14px; line-height: 1.35; }
   .rig .count { fill: #e5cf8f; font: 600 64px ui-monospace, monospace; pointer-events: none; }
   .pad { display: flex; gap: 12px; margin-top: 12px; }
   .pad button { flex: 1; font-size: 28px; padding: 18px 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -35,6 +36,8 @@
   <span class="grow dim">Удержать: <b class="mono">{{ task.seconds }}</b> с</span>
   <span class="timer" id="timer">{{ task.seconds }}.0</span>
 </div>
+{% if task.glitch_title %}<p class="glitch-note dim" id="glitch-note">Сбой тяги: <b>{{ task.glitch_title }}</b>. Пока планка мерцает (2,5 с), {{ task.glitch_text }}. Следите за шариком.</p>
+{% elif task.physics.glitch %}<p class="glitch-note dim" id="glitch-note">Сбой тяги: пока планка мерцает (2,5 с), кнопки действуют иначе — наоборот или с запаздыванием. Следите за шариком.</p>{% endif %}
 <svg class="rig" id="rig" viewBox="0 0 600 200" role="img" aria-label="Планка с шариком">
   <line class="mark" id="mark-l" x1="232" y1="60" x2="232" y2="150"/>
   <line class="mark" id="mark-r" x1="368" y1="60" x2="368" y2="150"/>

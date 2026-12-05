@@ -39,14 +39,18 @@ DEFAULT_SCHEDULE = {
     'debrief_end': 145,
 }
 EXTRA_ID = re.compile(r'^[a-z0-9][a-z0-9_-]*$')
-DARK_ENTRIES_PER_PLAYER = 6     # у каждого шесть уходов в темноту
-DARK_MAX_PER_FLIGHT = 2         # в группе не больше двух человек из одного звена
-DARK_FLIGHTS_PER_GROUP = 3      # в группе люди из трёх звеньев (если звеньев в контенте три и больше)
-DARK_MAX_PARALLEL = 2           # одновременно в темноте не больше двух групп (две зоны)
 DOSSIER_PART_TITLES = {'life': 'Жизнь', 'death': 'Смерть', 'arrival': 'Попадание'}
 DOSSIER_PARTS = ('life', 'death', 'arrival')
 PROGRAM_SIZE = 8
-FLIGHT_SIZE = 5                                 # пять равноправных игроков в звене
+ROSTER_MIN = 5                                  # меньше пяти ролей игру не создать
+# Пять оснований попадания (канон: game-design.md, раздел 2). Первые пять ролей порядка состава — по одной на каждое.
+SITUATIONS = {
+    'voluntary': 'Добровольный переход',
+    'rescue': 'Попытка спасения',
+    'test': 'Тестовая программа',
+    'assigned': 'Принудительное комплектование',
+    'error': 'Ошибка',
+}
 ARCHIVE_KINDS = ('История', 'Диалог', 'Серия А', 'Дело')
 CODE_LENGTH = 4
 GENDERS = ('m', 'f')
@@ -88,12 +92,13 @@ class MemoryPack:
 class Character:
     id: str
     callsign: str
-    symbol: str
+    symbol: str                             # метка поста; у разных ролей может совпадать
     memory: tuple[MemoryPack, ...]
     dossier: dict[str, str]
     gender: str                             # исходный пол роли, 'm' или 'f'
     names: dict[str, str]                   # полное имя по полу: {'m': ..., 'f': ...}
     extras: tuple['Extra', ...] = ()        # дополнительные фрагменты: пул чужих помех
+    situation: str = ''                     # основание попадания: ключ `SITUATIONS`
 
     def memory_pack(self, pack_type: str) -> MemoryPack:
         """Пакет памяти по типу: name, memory, link, body, death или arrival."""
@@ -111,15 +116,6 @@ class Extra:
     owner: str
     text: str
     not_before: int
-
-
-@dataclass(frozen=True)
-class DarkGroup:
-    """Группа темноты из расписания: номер, минута вызова, позывные."""
-
-    no: int
-    at: int
-    callsigns: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -165,14 +161,6 @@ class ArchiveEntry:
 
 
 @dataclass(frozen=True)
-class FlightDef:
-    """Звено из контента: название и его персонажи."""
-
-    name: str
-    characters: tuple[Character, ...]
-
-
-@dataclass(frozen=True)
 class Content:
     name: str
     title: str
@@ -180,10 +168,11 @@ class Content:
     dossier_locks: dict[str, int]
     program: tuple[ProgramPack, ...]
     program_questions: tuple[ProgramQuestion, ...]
-    flights: tuple[FlightDef, ...]
+    characters: tuple[Character, ...]       # все роли в порядке контента
     archive: tuple[ArchiveEntry, ...]
     schedule: Schedule = None               # type: ignore[assignment]
-    dark_groups: tuple[DarkGroup, ...] = ()
+    priority: tuple[str, ...] = ()          # id ролей в порядке состава: при N игроках — первые N
+    main_pairs: tuple[tuple[str, str], ...] = ()    # основные пары, id ролей
 
     @property
     def free_program(self) -> tuple[ProgramPack, ...]:
@@ -202,23 +191,22 @@ class Content:
                 return question
         return None
 
-    @property
-    def characters(self) -> tuple[Character, ...]:
-        """Все персонажи всех звеньев."""
-        return tuple(c for flight in self.flights for c in flight.characters)
-
     def character(self, character_id: str) -> Character:
         for character in self.characters:
             if character.id == character_id:
                 return character
         raise KeyError(character_id)
 
-    def flight_characters(self, character_id: str) -> tuple[Character, ...]:
-        """Персонажи звена, в котором состоит указанный персонаж (он сам включён)."""
-        for flight in self.flights:
-            if any(c.id == character_id for c in flight.characters):
-                return flight.characters
-        raise KeyError(character_id)
+    def default_roster(self, count: int) -> tuple[str, ...]:
+        """Состав по умолчанию на `count` игроков: первые роли порядка состава (id)."""
+        if not ROSTER_MIN <= count <= len(self.characters):
+            raise ContentError(f'игроков должно быть от {ROSTER_MIN} до {len(self.characters)}')
+        return self.priority[:count]
+
+    def ordered(self, character_ids) -> tuple[Character, ...]:
+        """Роли из набора `character_ids` в порядке контента."""
+        chosen = set(character_ids)
+        return tuple(c for c in self.characters if c.id in chosen)
 
     def archive_entry(self, code: str) -> ArchiveEntry | None:
         for entry in self.archive:
@@ -230,12 +218,6 @@ class Content:
     def archive_queue(self) -> tuple[ArchiveEntry, ...]:
         """Записи, доступные по карте, в порядке очереди."""
         return tuple(sorted((e for e in self.archive if e.queue is not None), key=lambda e: e.queue))
-
-    def dark_group(self, no: int) -> DarkGroup | None:
-        for group in self.dark_groups:
-            if group.no == no:
-                return group
-        return None
 
 
 def _require(cond: bool, message: str) -> None:
@@ -300,35 +282,59 @@ def _parse_character(item: dict, symbols: dict[str, str]) -> Character:
     raw_names = item.get('names') or {}
     names = {g: str(raw_names.get(g, '')).strip() for g in GENDERS}
     _require(all(names.values()), f'{char_id}: names должны содержать имена m и f')
+    situation = str(item.get('situation', ''))
+    _require(situation in SITUATIONS, f'{char_id}: situation должен быть одним из {", ".join(SITUATIONS)}')
     return Character(id=char_id, callsign=str(item['callsign']), symbol=symbol,
-                     memory=memory, dossier=dossier,
-                     gender=gender, names=names, extras=_parse_extras(char_id, item.get('extras')))
+                     memory=memory, dossier=dossier, gender=gender, names=names,
+                     extras=_parse_extras(char_id, item.get('extras')), situation=situation)
 
 
-def _parse_flights(raw: list, symbols: dict[str, str]) -> tuple[FlightDef, ...]:
-    flights = []
+def _parse_characters(raw, symbols: dict[str, str]) -> tuple[Character, ...]:
+    """Роли игры одним списком. Символы — только метки постов: повторы допустимы."""
+    _require(isinstance(raw, list) and bool(raw), 'нет ни одной роли (characters)')
+    characters = []
     ids: set[str] = set()
     callsigns: set[str] = set()
     for item in raw:
-        name = str(item.get('name', '')).strip()
-        _require(bool(name), 'у звена нет названия')
-        characters = []
-        flight_symbols: set[str] = set()
-        for raw_char in item.get('characters') or []:
-            character = _parse_character(raw_char, symbols)
-            _require(character.id not in ids, f'повтор персонажа {character.id}')
-            ids.add(character.id)
-            _require(character.callsign not in callsigns, f'повтор позывного {character.callsign}')
-            callsigns.add(character.callsign)
-            _require(character.symbol not in flight_symbols,
-                     f'{name}: символ «{character.symbol}» повторяется в звене')
-            flight_symbols.add(character.symbol)
-            characters.append(character)
-        _require(bool(characters), f'{name}: в звене нет персонажей')
-        _require(len(characters) == FLIGHT_SIZE, f'{name}: в звене должно быть {FLIGHT_SIZE} персонажей')
-        flights.append(FlightDef(name=name, characters=tuple(characters)))
-    _require(bool(flights), 'нет ни одного звена')
-    return tuple(flights)
+        character = _parse_character(item, symbols)
+        _require(character.id not in ids, f'повтор персонажа {character.id}')
+        ids.add(character.id)
+        _require(character.callsign not in callsigns, f'повтор позывного {character.callsign}')
+        callsigns.add(character.callsign)
+        characters.append(character)
+    _require(len(characters) >= ROSTER_MIN, f'ролей должно быть не меньше {ROSTER_MIN}')
+    return tuple(characters)
+
+
+def _parse_roster(raw_priority, raw_pairs, characters: tuple[Character, ...]) -> tuple[tuple[str, ...], tuple]:
+    """Порядок состава и основные пары (в YAML — позывные, в контенте — id ролей).
+
+    Порядок — все роли ровно по разу. Первые `ROSTER_MIN` ролей покрывают все пять оснований
+    попадания. Основные пары не пересекаются. Дальше по порядку: если в составе есть роль, чья пара
+    ещё не в составе, следующая роль замыкает одну из таких пар."""
+    by_callsign = {c.callsign: c for c in characters}
+    priority = [str(x) for x in raw_priority or []]
+    for cs in priority:
+        _require(cs in by_callsign, f'roster_priority: неизвестный позывной «{cs}»')
+    _require(sorted(priority) == sorted(by_callsign), 'roster_priority: нужны все роли ровно по одному разу')
+    first = {by_callsign[cs].situation for cs in priority[:ROSTER_MIN]}
+    _require(first == set(SITUATIONS), f'roster_priority: первые {ROSTER_MIN} ролей — все пять оснований попадания')
+    pairs = []
+    partner: dict[str, str] = {}
+    for item in raw_pairs or []:
+        _require(isinstance(item, list) and len(item) == 2, 'main_pairs: пара — список из двух позывных')
+        a, b = (str(x) for x in item)
+        _require(a in by_callsign and b in by_callsign and a != b, f'main_pairs: неверная пара {a} / {b}')
+        _require(a not in partner and b not in partner, f'main_pairs: роль в двух парах ({a} / {b})')
+        partner[a], partner[b] = b, a
+        pairs.append((by_callsign[a].id, by_callsign[b].id))
+    for n in range(ROSTER_MIN, len(priority)):
+        present = set(priority[:n])
+        open_pairs = {cs for cs in present if cs in partner and partner[cs] not in present}
+        if open_pairs:
+            _require(partner.get(priority[n]) in open_pairs,
+                     f'roster_priority: {n + 1}-я роль ({priority[n]}) должна замкнуть незамкнутую основную пару')
+    return tuple(by_callsign[cs].id for cs in priority), tuple(pairs)
 
 
 def _parse_program_questions(raw: list, program: tuple[ProgramPack, ...]) -> tuple[ProgramQuestion, ...]:
@@ -382,26 +388,24 @@ def _parse_archive(raw: list) -> tuple[ArchiveEntry, ...]:
     return tuple(entries)
 
 
-def _check_all_marks(flights: tuple[FlightDef, ...], program: tuple[ProgramPack, ...],
+def _check_all_marks(characters: tuple[Character, ...], program: tuple[ProgramPack, ...],
                      archive: tuple[ArchiveEntry, ...]) -> None:
     """Метки рода во всех текстах: память, досье, программа, архив."""
-    callsigns = {c.callsign for f in flights for c in f.characters}
-    for f in flights:
-        for c in f.characters:
-            for pack in c.memory:
-                check_gender_marks(pack.text, callsigns, f'{c.id}/{pack.id}')
-            for part, text in c.dossier.items():
-                check_gender_marks(text, callsigns, f'{c.id}/досье {part}')
+    callsigns = {c.callsign for c in characters}
+    for c in characters:
+        for pack in c.memory:
+            check_gender_marks(pack.text, callsigns, f'{c.id}/{pack.id}')
+        for part, text in c.dossier.items():
+            check_gender_marks(text, callsigns, f'{c.id}/досье {part}')
     for p in program:
         check_gender_marks(p.text, callsigns, f'программа {p.id}')
     for e in archive:
         check_gender_marks(e.text, callsigns, f'архив {e.code}')
-    for f in flights:
-        for c in f.characters:
-            for extra in c.extras:
-                check_gender_marks(extra.text, callsigns, extra.id)
-                _require(c.callsign not in GENDER_MARK.sub('', extra.text),
-                         f'{extra.id}: чужая помеха не называет позывной владельца')
+    for c in characters:
+        for extra in c.extras:
+            check_gender_marks(extra.text, callsigns, extra.id)
+            _require(c.callsign not in GENDER_MARK.sub('', extra.text),
+                     f'{extra.id}: чужая помеха не называет позывной владельца')
 
 
 def _parse_schedule(raw) -> Schedule:
@@ -425,47 +429,6 @@ def _parse_schedule(raw) -> Schedule:
     return schedule
 
 
-def _parse_dark_groups(raw, flights: tuple[FlightDef, ...], schedule: Schedule) -> tuple[DarkGroup, ...]:
-    """Расписание темноты: группы по пять из трёх звеньев (не больше двух от звена), одни и те же
-    люди не в двух окнах сразу, не больше двух окон одновременно, у каждого ровно шесть уходов."""
-    callsigns = [c.callsign for f in flights for c in f.characters]
-    flight_of = {c.callsign: n for n, f in enumerate(flights) for c in f.characters}
-    need_flights = min(DARK_FLIGHTS_PER_GROUP, len(flights))
-    groups = []
-    for n, item in enumerate(raw or [], start=1):
-        at = _int(item.get('at'), f'dark_groups[{n}].at')
-        members = tuple(str(x) for x in item.get('callsigns') or ())
-        _require(len(members) == FLIGHT_SIZE, f'группа {n}: нужно {FLIGHT_SIZE} позывных')
-        _require(len(set(members)) == len(members), f'группа {n}: повтор позывного')
-        for cs in members:
-            _require(cs in callsigns, f'группа {n}: неизвестный позывной «{cs}»')
-        per_flight = [sum(flight_of[cs] == f for cs in members) for f in range(len(flights))]
-        _require(sum(1 for k in per_flight if k) >= need_flights,
-                 f'группа {n}: нужны люди из {need_flights} звеньев')
-        _require(max(per_flight) <= DARK_MAX_PER_FLIGHT,
-                 f'группа {n}: больше {DARK_MAX_PER_FLIGHT} человек из одного звена')
-        if groups:
-            _require(at > groups[-1].at, f'группа {n}: время должно расти')
-        if len(groups) >= DARK_MAX_PARALLEL:
-            earlier = groups[-DARK_MAX_PARALLEL]
-            _require(at >= earlier.at + schedule.dark_window,
-                     f'группа {n}: одновременно в темноте больше {DARK_MAX_PARALLEL} групп (с группой {earlier.no})')
-        for prev in groups:
-            if at < prev.at + schedule.dark_window:
-                both = set(prev.callsigns) & set(members)
-                _require(not both, f'группа {n}: {", ".join(sorted(both))} ещё в темноте с группой {prev.no}')
-        groups.append(DarkGroup(no=n, at=at, callsigns=members))
-    if groups:
-        _require(groups[-1].at + schedule.dark_window <= schedule.final,
-                 'dark_groups: последняя группа должна вернуться до финала')
-        counts = {cs: sum(cs in g.callsigns for g in groups) for cs in callsigns}
-        _require(set(counts.values()) == {DARK_ENTRIES_PER_PLAYER},
-                 f'dark_groups: у каждого должно быть ровно {DARK_ENTRIES_PER_PLAYER} уходов')
-        _require(len(groups) == len(callsigns) * DARK_ENTRIES_PER_PLAYER // FLIGHT_SIZE,
-                 'dark_groups: неверное число групп')
-    return tuple(groups)
-
-
 def parse_content(data: dict, name: str = DEFAULT_CONTENT) -> Content:
     symbols = dict(data.get('symbols') or {})
     _require(set(symbols) == set(SYMBOL_KEYS), f'symbols должны быть ровно {", ".join(SYMBOL_KEYS)}')
@@ -482,11 +445,14 @@ def parse_content(data: dict, name: str = DEFAULT_CONTENT) -> Content:
     _require(len({p.id for p in program}) == len(program), 'повтор id пакета программы')
     questions = _parse_program_questions(data.get('program_questions') or [], program)
 
-    flights = _parse_flights(data.get('flights') or [], symbols)
+    _require('flights' not in data, 'звеньев больше нет: роли задаются одним списком characters')
+    _require('dark_groups' not in data, 'dark_groups больше не задаются: расписание темноты строится при '
+                                        'создании игры под её состав (schedule.py)')
+    characters = _parse_characters(data.get('characters'), symbols)
+    priority, main_pairs = _parse_roster(data.get('roster_priority'), data.get('main_pairs'), characters)
     archive = _parse_archive(data.get('archive') or [])
-    _check_all_marks(flights, program, archive)
+    _check_all_marks(characters, program, archive)
     schedule = _parse_schedule(data.get('schedule'))
-    dark_groups = _parse_dark_groups(data.get('dark_groups'), flights, schedule)
 
     return Content(
         name=name,
@@ -495,10 +461,11 @@ def parse_content(data: dict, name: str = DEFAULT_CONTENT) -> Content:
         dossier_locks=locks,
         program=program,
         program_questions=questions,
-        flights=flights,
+        characters=characters,
         archive=archive,
         schedule=schedule,
-        dark_groups=dark_groups,
+        priority=priority,
+        main_pairs=main_pairs,
     )
 
 

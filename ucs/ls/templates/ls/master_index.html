@@ -1,5 +1,11 @@
 {% extends "ls/master_base.html" %}
 {% block title %}Мастер · игры{% endblock %}
+{% block style %}
+  .roster-pick { border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; margin: 0 0 12px; }
+  .roster-pick legend { padding: 0 6px; font-size: 14px; color: var(--dim); }
+  .roster-pick label { display: flex; align-items: center; gap: 8px; min-height: var(--touch); flex-wrap: wrap; }
+  .roster-pick .rank { min-width: 2.5ch; text-align: right; color: var(--dim); }
+{% endblock %}
 {% block content %}
 <h2>Игры</h2>
 <div class="panel table-wrap">
@@ -19,17 +25,50 @@
 </table>
 </div>
 <h2>Новая игра</h2>
-<form method="post" class="panel" style="max-width:460px">
+<form method="post" class="panel" style="max-width:720px" id="new-game">
   {% csrf_token %}
   <label class="field">Название<input type="text" name="title" required></label>
   <label class="field">Код входа<input type="text" name="code" required autocomplete="off"></label>
   <label class="field">Контент
-    <select name="content">{% for c in contents %}<option value="{{ c.name }}">{{ c.name }} (звеньев: {{ c.flights }})</option>{% endfor %}</select>
+    <select name="content">{% for c in contents %}<option value="{{ c.name }}"{% if c.name == default_content %} selected{% endif %}>{{ c.name }} (ролей: {{ c.total }})</option>{% endfor %}</select>
   </label>
-  <label class="field">Звеньев (сколько взять из контента, 1–{{ max_flights }})<input type="number" name="flights" value="1" min="1" max="{{ max_flights }}"></label>
+  <label class="field">Игроков ({{ roster_min }}–{{ roster_max }}): роли берутся по порядку состава
+    <input type="number" name="players" id="players-count" value="{{ roster_max }}" min="{{ roster_min }}" max="{{ roster_max }}"></label>
+  <fieldset class="roster-pick">
+    <legend>Состав <span class="dim" id="roster-count"></span></legend>
+    {% for r in roster_rows %}
+    <label><input type="checkbox" name="roster" value="{{ r.id }}" data-rank="{{ r.rank }}"{% if r.checked %} checked{% endif %}>
+      <span class="mono rank">{{ r.rank }}</span> {{ r.callsign }}
+      <span class="dim">· {{ r.situation }}{% if r.pair %} · пара: {{ r.pair }}{% endif %}</span></label>
+    {% endfor %}
+  </fieldset>
   <button class="primary">Создать</button>
-  <p class="dim" style="font-size:13px;margin-bottom:0">Создаются звенья и игроки из контента. Группы в темноту вызываются позже, из панели игры.</p>
+  <p class="dim" style="font-size:13px;margin-bottom:0">Число игроков отмечает первые роли порядка состава: при пяти — все пять оснований попадания и пара Один-Один / Пять-Один, дальше каждая следующая роль замыкает основную пару. Набор можно поправить галочками: создаются ровно отмеченные роли. Расписание темноты строится под состав; до старта состав можно поменять на странице игры.</p>
 </form>
 {% if entry %}<h2>Вход игроков</h2>
 {% include "ls/_entry_qr.html" with entry=entry master=True %}{% endif %}
+{% endblock %}
+{% block script %}
+<script>
+(function () {
+  // Число игроков отмечает первые роли порядка состава; галочки можно поправить вручную.
+  var form = document.getElementById('new-game');
+  if (!form) return;
+  var count = document.getElementById('players-count');
+  var boxes = Array.prototype.slice.call(form.querySelectorAll('input[name=roster]'));
+  var label = document.getElementById('roster-count');
+  function show() {
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    label.textContent = '· отмечено ' + n;
+  }
+  count.addEventListener('input', function () {
+    var n = parseInt(count.value, 10);
+    if (!n) return;
+    boxes.forEach(function (b) { b.checked = parseInt(b.dataset.rank, 10) <= n; });
+    show();
+  });
+  boxes.forEach(function (b) { b.addEventListener('change', show); });
+  show();
+})();
+</script>
 {% endblock %}

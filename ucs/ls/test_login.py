@@ -9,6 +9,7 @@ from django.urls import reverse
 from . import services
 from .loader import get_content
 from .views import SESSION_KEY
+from .tests import FIVE, TEN
 
 LOGIN = reverse('ls:login')
 POST = reverse('ls:post')
@@ -43,8 +44,8 @@ class EmptyLoginTests(TestCase):
 
 class LoginSelectTests(TestCase):
     def setUp(self):
-        self.a = services.create_game('Сеанс', 'SECRET-A-777', 'game', 2)
-        self.b = services.create_game('Сеанс', 'SECRET-B-888', 'game', 1)
+        self.a = services.create_game('Сеанс', 'SECRET-A-777', 'game', TEN)
+        self.b = services.create_game('Сеанс', 'SECRET-B-888', 'game', FIVE)
         self.pa = self.a.players.order_by('id').first()
         self.pb = self.b.players.order_by('id').first()
 
@@ -84,9 +85,8 @@ class LoginSelectTests(TestCase):
         self.assertEqual(len(roster[str(self.b.pk)]), self.b.players.count())
         for rows in roster.values():
             for row in rows:
-                self.assertEqual(set(row), {'id', 'callsign', 'flight'})
-        self.assertEqual(roster[str(self.b.pk)][0],
-                         {'id': self.pb.pk, 'callsign': self.pb.callsign, 'flight': self.pb.flight.name})
+                self.assertEqual(set(row), {'id', 'callsign'})
+        self.assertEqual(roster[str(self.b.pk)][0], {'id': self.pb.pk, 'callsign': self.pb.callsign})
 
     def test_no_secrets_in_html(self):
         response = self.client.get(LOGIN, {'game': self.a.pk})
@@ -104,7 +104,7 @@ class LoginSelectTests(TestCase):
         html = self.client.get(LOGIN, {'game': self.b.pk}).content.decode()
         self.assertIn(f'<option value="{self.b.pk}" selected>', html)
         players = player_select(html)
-        self.assertIn(f'<option value="{self.pb.pk}">{self.pb.callsign} · ', players)
+        self.assertIn(f'<option value="{self.pb.pk}">{self.pb.callsign}</option>', players)
         self.assertNotIn(f'<option value="{self.pa.pk}">', players)
         self.assertNotIn('selected', players)                     # игрока сам не выбирает
         self.assert_not_logged_in()
@@ -163,7 +163,7 @@ class LoginSelectTests(TestCase):
 
 class SingleGameLoginTests(TestCase):
     def test_single_game_preselected_player_not(self):
-        game = services.create_game('Единственный', 'ONLY', 'game', 1)
+        game = services.create_game('Единственный', 'ONLY', 'game', FIVE)
         html = self.client.get(LOGIN).content.decode()
         self.assertIn(f'<option value="{game.pk}" selected>', html)
         self.assertIn('<select id="login-player" name="player_id" required>', html)

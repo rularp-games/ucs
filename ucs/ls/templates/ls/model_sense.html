@@ -12,6 +12,7 @@
   .sky .tap { fill: none; stroke: #e5cf8f; stroke-width: 2.5; pointer-events: none; }
   .sky .tap-dot { fill: #e5cf8f; pointer-events: none; }
   .sky .glow { pointer-events: none; }
+  .sky .frame-no { fill: #e5cf8f; font: 600 20px ui-monospace, monospace; pointer-events: none; }
   .task-line { font-size: 18px; }
   #answer-form button { min-width: 120px; }
   @media (min-width: 900px) and (orientation: landscape) {
@@ -30,7 +31,7 @@
 <div class="panel task-line">
   <div class="mono">Учебное наблюдение.</div>
   Источник скрыт: оптика его не видит. Отметить, откуда приходит давление, — по следу в звёздах.
-  {% if task.motion %}<br><span class="dim">Два кадра. Отметить, где источник будет через два такта.</span>
+  {% if task.motion %}<br><span class="dim">Два кадра сменяют друг друга: от кадра 1 к кадру 2 источник сдвигается на один такт. Отметить, где он будет через два такта после кадра 2.</span>
   {% elif need > 1 %}<br><span class="dim">Источников давления: {{ need }}.</span>{% endif %}
   {% if task.flash %}<br><span class="dim">Поле видно {{ task.flash }} с.</span>{% endif %}
 </div>
@@ -50,7 +51,7 @@
     {% endfor %}
     {% for c in cells %}<rect class="grid" x="{{ c.x }}" y="{{ c.y }}" width="{{ cell }}" height="{{ cell }}"/>{% endfor %}
     {% for frame in frames %}
-    <g class="frame{% if not forloop.first %} off{% endif %}">{% for s in frame %}<circle class="star" cx="{{ s.x }}" cy="{{ s.y }}" r="{{ s.r }}"/>{% endfor %}</g>
+    <g class="frame{% if not forloop.first %} off{% endif %}">{% for s in frame %}<circle class="star" cx="{{ s.x }}" cy="{{ s.y }}" r="{{ s.r }}"/>{% endfor %}{% if frames|length > 1 %}<text class="frame-no" x="8" y="26">кадр {{ forloop.counter }}</text>{% endif %}</g>
     {% endfor %}
     <g id="taps"></g>
   </svg>

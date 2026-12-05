@@ -6,16 +6,8 @@
   .choice button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
     width: 100%; min-height: 44px; text-align: left; gap: 2px; }
   .choice button small { font-size: 12px; color: var(--dim); }
-  .radio-op { border-color: var(--line-strong); }
-  .radio-op.pending { border-color: #b39a58; }
-  .radio-op.issued { border-color: var(--ok); }
-  .radio-op .grow { flex: 1 1 260px; }
-  .radio-op .state { font: 600 16px ui-monospace, Menlo, Consolas, monospace; margin: 8px 0 0; }
-  .radio-op.pending .state { color: #e5cf8f; }
-  .radio-op.issued .state { color: var(--ok); }
   @media (max-width: 600px) {
     .choices { grid-template-columns: 1fr; }
-    .radio-op form.row > button { flex: 1 1 100%; }
   }
 {% endblock %}
 {% block content %}
@@ -26,33 +18,7 @@
 </div>
 <div class="params">
   {% for k in kinds %}
-  {% if k.key == 'radio' %}
-  <div class="panel radio-op {{ radio_status|default:'none' }}" id="radio-op" style="margin:0">
-    <form method="post" class="row" style="margin:0">
-      {% csrf_token %}
-      <input type="hidden" name="kind" value="radio">
-      <div class="grow">
-        <strong>Физическая рация</strong>
-        <div class="dim" style="font-size:14px">Мастер выдаёт настоящую рацию. Один голосовой канал между бортами — на постах и в темноте.
-          Рация у вас до следующего фактического возвращения из темноты; если ухода больше не будет — до конца игры.</div>
-      </div>
-      {% if radio_status == 'pending' %}
-      <button disabled>Запрос отправлен</button>
-      {% elif radio_status == 'issued' %}
-      <button disabled>Рация у вас</button>
-      {% else %}
-      <button class="primary"{% if player.cards < 1 %} disabled{% endif %}>Использовать допуск</button>
-      {% endif %}
-    </form>
-    {% if radio_status == 'pending' %}
-    <p class="state" role="status">Поднимите руку. Дождитесь, пока мастер выдаст рацию.</p>
-    <p style="margin:8px 0 0"><a class="btn" href="{% url 'ls:radio' %}">Рация: статус и отмена</a></p>
-    {% elif radio_status == 'issued' %}
-    <p class="state" role="status">Рация выдана мастером. Повторно допуск не нужен.</p>
-    <p style="margin:8px 0 0"><a class="btn" href="{% url 'ls:radio' %}">Как говорить и как вернуть</a></p>
-    {% endif %}
-  </div>
-  {% elif k.options %}
+  {% if k.options %}
   <div class="panel" style="margin:0">
     <strong>{{ k.title }}</strong>
     <div class="dim" style="font-size:14px">{{ k.hint }}</div>

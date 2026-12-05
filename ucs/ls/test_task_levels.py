@@ -350,7 +350,7 @@ class ExtraPageTests(TestCase):
     в `Player.tasks` (представление выдаёт сохранённую задачу, пока уровень не изменился)."""
 
     def setUp(self):
-        self.game = services.create_game('LV', 'levels-test', 'game', 3)
+        self.game = services.create_game('LV', 'levels-test', 'game')
         self.player = Player.objects.filter(game=self.game).order_by('id').first()
         self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
 

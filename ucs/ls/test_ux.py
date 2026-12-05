@@ -10,7 +10,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import services
-from .models import FinaleClaim, Player, RadioLoan
+from .models import FinaleClaim, Player
+from .tests import finale_to
 
 TEMPLATES = Path(__file__).resolve().parent / 'templates' / 'ls'
 COMMA_NUMBER = re.compile(r'(?:\b(?:cx|cy|x|y|x1|y1|x2|y2|r|width|height)="|viewBox="[^"]*?)-?\d+,\d')
@@ -18,7 +19,7 @@ COMMA_NUMBER = re.compile(r'(?:\b(?:cx|cy|x|y|x1|y1|x2|y2|r|width|height)="|view
 
 class UxBase(TestCase):
     def setUp(self):
-        self.game = services.create_game('UX', 'ux-test', 'game', 3)
+        self.game = services.create_game('UX', 'ux-test', 'game')
         self.player = Player.objects.filter(game=self.game).order_by('id').first()
         self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
 
@@ -44,7 +45,7 @@ class LiveStateTests(UxBase):
         entry = services.issue_dark_entry(self.game, [self.player])
         data = self.client.get(reverse('ls:live_state')).json()
         self.assertEqual(set(data), {'started', 'paused', 'phase', 'revision', 'unseen', 'in_dark', 'dark_id',
-                                     'radio', 'radio_id', 'post'})
+                                     'post'})
         self.assertTrue(data['in_dark'])
         self.assertEqual(data['dark_id'], entry.pk)
         raw = self.client.get(reverse('ls:live_state')).content.decode()
@@ -89,7 +90,7 @@ class LiveStateTests(UxBase):
         before = self.client.get(reverse('ls:live_state')).json()
         self.assertFalse(before['started'])
         self.start()
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         after = self.client.get(reverse('ls:live_state')).json()
         self.assertTrue(after['started'])
         self.assertEqual(after['phase'], 'open')
@@ -305,7 +306,7 @@ class FinaleTemplateTests(UxBase):
     def setUp(self):
         super().setUp()
         self.start(118)
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
 
     def test_open_order_and_save(self):
         html = self.client.get(reverse('ls:finale')).content.decode()
@@ -364,7 +365,7 @@ class HelpTests(UxBase):
         html = self.client.get(reverse('ls:help')).content.decode()
         self.assertIn('Давление · Восприятие</summary>', html)
         self.assertIn('Опознание · Огонь</summary>', html)
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         html = self.client.get(reverse('ls:help')).content.decode()
         self.assertIn('Сохранить выбор', html)
 
@@ -395,8 +396,9 @@ class HelpTests(UxBase):
         self.client.force_login(staff)
         response = self.client.get(reverse('ls:master_help'))
         self.assertEqual(response.status_code, 200)
-        for phase in ('Закрыт.', 'Открыт</strong>', 'Зафиксирован</strong>', 'Разрешён</strong>'):
-            self.assertContains(response, phase)
+        for step in ('1. Техническая справка', '2. Боевая задача', '3. Потеряно соединение', '4. Выбор открыт',
+                     '5. Выбор зафиксирован', '6. Исход'):
+            self.assertContains(response, step)
         self.assertContains(response, 'Пауза часов')
 
 
@@ -428,7 +430,8 @@ class MasterTemplateTests(UxBase):
 
     def test_finale_phase_buttons_confirmed(self):
         html = self.client.get(reverse('ls:master_finale', args=[self.game.pk])).content.decode()
-        self.assertIn("return confirm('Открыть", html)
+        self.assertIn("return confirm('Шаг «техническая справка». Игроки увидят:", html)
+        self.assertIn('value="brief" class="primary">Дальше: техническая справка', html)
 
 
 class AccessFailureWordingTests(UxBase):
@@ -479,196 +482,3 @@ class AccessFailureWordingTests(UxBase):
                     reverse('ls:master_player', args=[self.game.pk, self.player.pk]),
                     reverse('ls:master_help'), reverse('ls:master_finale', args=[self.game.pk])):
             self.assert_no_cards(self.client.get(url).content.decode(), url)
-
-
-class PhysicalRadioPlayerTests(UxBase):
-    """Рация — один физический предмет: запрос за допуск, ожидание мастера, выдача руками. Веб-чата нет."""
-    WAIT = 'Поднимите руку. Дождитесь, пока мастер выдаст рацию.'
-
-    def setUp(self):
-        super().setUp()
-        self.start(30)
-        self.player.cards = 1
-        self.player.save()
-
-    def header(self, html):
-        return html[html.index('<header'):html.index('</header>')]
-
-    def test_no_web_chat_anywhere(self):
-        self.client.post(reverse('ls:cards'), {'kind': 'radio'})
-        for name in ('ls:post', 'ls:cards', 'ls:codes', 'ls:known', 'ls:help', 'ls:radio'):
-            html = self.client.get(reverse(name)).content.decode()
-            self.assertNotIn('<textarea', html, name)
-            self.assertNotIn('name="text"', html, name)
-            self.assertNotIn('>Эфир<', html, name)
-            self.assertNotIn('Отправить</button>', html, name)
-        radio = (TEMPLATES / 'radio.html').read_text()
-        self.assertNotIn('location.reload', radio)
-        self.assertNotIn('{% for m in items', radio)
-
-    def test_no_radio_link_without_request(self):
-        for name in ('ls:post', 'ls:cards', 'ls:known'):
-            html = self.client.get(reverse(name)).content.decode()
-            self.assertNotIn(reverse('ls:radio'), html, name)
-            self.assertNotIn('Эфир', html, name)
-
-    def test_request_shows_pending_not_received(self):
-        self.client.post(reverse('ls:cards'), {'kind': 'radio'})
-        self.player.refresh_from_db()
-        self.assertEqual(self.player.cards, 0)
-        self.player.cards = 1
-        self.player.save()
-        cards = self.client.get(reverse('ls:cards')).content.decode()
-        block = cards[cards.index('id="radio-op"'):]
-        block = block[:block.index('</form>')]
-        self.assertIn('<button disabled>Запрос отправлен</button>', block)
-        self.assertNotIn('Использовать допуск', block)
-        for name in ('ls:cards', 'ls:radio', 'ls:post'):
-            html = self.client.get(reverse(name)).content.decode()
-            self.assertIn(self.WAIT, html, name)
-            self.assertNotIn('Рация получена', html, name)
-            self.assertNotIn('>Рация у вас<', html, name)
-            self.assertIn(f'href="{reverse("ls:radio")}"', self.header(html), name)
-        radio = self.client.get(reverse('ls:radio')).content.decode()
-        self.assertIn('name="op" value="cancel"', radio)
-        self.assertIn('Ошибочный допуск вернётся.', radio)
-
-    def test_issued_has_no_cancel_and_explains_return(self):
-        self.client.post(reverse('ls:cards'), {'kind': 'radio'})
-        services.issue_radio(self.game, self.player)
-        radio = self.client.get(reverse('ls:radio')).content.decode()
-        self.assertIn('Рация у вас', radio)
-        self.assertNotIn('value="cancel"', radio)
-        self.assertNotIn(self.WAIT, radio)
-        self.assertIn('следующем фактическом возвращении из темноты', radio)
-        self.assertIn('в том числе из текущего ухода', radio)
-        self.assertIn('в конце игры', radio)
-        cards = self.client.get(reverse('ls:cards')).content.decode()
-        self.assertIn('<button disabled>Рация у вас</button>', cards)
-
-    def test_one_physical_voice_channel_rules(self):
-        for name in ('ls:help', 'ls:radio'):
-            html = self.client.get(reverse(name)).content.decode()
-            self.assertIn('Сначала позывной', html, name)
-            self.assertIn('Не перекрикивайте голос программы', html, name)
-            self.assertIn('рация для него не нужна', html, name)
-            low = html.lower()
-            for word in ('второго уровня', 'устойчивый канал', 'уровень рации', 'веб-чат', 'текстовый канал'):
-                self.assertNotIn(word, low, f'{name}: {word}')
-
-    def test_free_master_request_shows_no_refund(self):
-        services.grant_radio_request(self.game, self.player)
-        radio = self.client.get(reverse('ls:radio')).content.decode()
-        self.assertIn(self.WAIT, radio)
-        self.assertIn('отмена допуск не возвращает', radio)
-
-    def test_live_state_reports_only_radio_status(self):
-        before = self.client.get(reverse('ls:live_state')).json()
-        self.assertEqual((before['radio'], before['radio_id']), ('none', 0))
-        self.client.post(reverse('ls:cards'), {'kind': 'radio'})
-        pending = self.client.get(reverse('ls:live_state')).json()
-        loan = RadioLoan.objects.get(player=self.player)
-        self.assertEqual((pending['radio'], pending['radio_id']), ('pending', loan.pk))
-        self.assertNotEqual(before['post'], pending['post'])
-        services.issue_radio(self.game, self.player)
-        issued = self.client.get(reverse('ls:live_state')).json()
-        self.assertEqual(issued['radio'], 'issued')
-        self.assertNotEqual(pending['post'], issued['post'])
-        raw = self.client.get(reverse('ls:live_state')).content.decode()
-        self.assertNotIn('text', raw)
-        self.assertNotIn('level', raw)
-
-    def test_shared_script_notifies_radio_without_reloading_forms(self):
-        html = self.client.get(reverse('ls:cards')).content.decode()
-        self.assertIn('s.radio_id', html)
-        self.assertIn('Мастер выдал рацию.', html)
-        script = html[html.index('var RADIO_TEXT'):]
-        script = script[:script.index('function poll')]
-        self.assertIn("if (page === 'radio')", script)
-        self.assertIn('if (!busy()) { location.reload(); return; }', script)
-
-
-class PhysicalRadioMasterTests(UxBase):
-    def setUp(self):
-        super().setUp()
-        self.start(30)
-        self.others = list(Player.objects.filter(game=self.game).exclude(pk=self.player.pk).order_by('id'))
-        self.client.force_login(User.objects.create_superuser('m', 'm@example.invalid', 'x'))
-        self.url = reverse('ls:master_game', args=[self.game.pk])
-
-    def page(self):
-        return self.client.get(self.url).content.decode()
-
-    def test_queue_has_clear_buttons(self):
-        services.grant_radio_request(self.game, self.player)
-        html = self.page()
-        queue = html[html.index('id="radio"'):]
-        queue = queue[:queue.index('</table>')]
-        self.assertIn(self.player.callsign, queue)
-        self.assertIn('ждёт выдачи', queue)
-        self.assertIn('value="radio_issue">Выдана</button>', queue)
-        self.assertIn('value="radio_cancel">Отменить запрос</button>', queue)
-        self.assertIn('бесплатно', queue)
-        services.issue_radio(self.game, self.player)
-        queue = self.page()
-        queue = queue[queue.index('id="radio"'):]
-        queue = queue[:queue.index('</table>')]
-        self.assertIn('value="radio_return">Возвращена</button>', queue)
-        self.assertNotIn('radio_issue', queue)
-
-    def test_group_return_highlights_radios_to_collect(self):
-        services.grant_radio_request(self.game, self.player)
-        services.issue_radio(self.game, self.player)
-        entry = services.issue_dark_entry(self.game, [self.player, self.others[0]])
-        html = self.page()
-        row = html[html.index(f'id="dark-{entry.pk}"'):]
-        row = row[:row.index('</tr>')]
-        self.assertIn('class="away', row)
-        self.assertIn(f'<span class="collect">{self.player.callsign}</span>', row)
-        self.assertNotIn(f'<span class="collect">{self.others[0].callsign}</span>', row)
-        self.assertIn(f'name="entry" value="{entry.pk}"', row)
-        self.assertIn('Группа вернулась, рации собраны', row)
-        self.client.post(reverse('ls:master_action', args=[self.game.pk]), {'op': 'dark_return', 'entry': entry.pk})
-        row = self.page()
-        row = row[row.index(f'id="dark-{entry.pk}"'):]
-        row = row[:row.index('</tr>')]
-        self.assertIn('вернулась', row)
-        self.assertNotIn('dark_return', row)
-        self.assertNotIn('class="collect"', row)
-
-    def test_free_grant_all_is_request_only(self):
-        html = self.page()
-        self.assertIn('value="radio_grant_all"', html)
-        self.assertIn('Это только очередь', html)
-        self.client.post(reverse('ls:master_action', args=[self.game.pk]), {'op': 'radio_grant_all'})
-        self.assertFalse(RadioLoan.objects.filter(player__game=self.game, status='issued').exists())
-        html = self.page()
-        queue = html[html.index('id="radio"'):]
-        queue = queue[:queue.index('</table>')]
-        self.assertNotIn('Возвращена', queue)
-        self.assertEqual(queue.count('value="radio_issue"'), self.game.players.count())
-
-    def test_finale_desk_has_no_channel_levels(self):
-        html = self.client.get(reverse('ls:master_finale', args=[self.game.pk])).content.decode()
-        self.assertNotIn('grant_channel', html)
-        self.assertNotIn('Устойчивый канал', html)
-        self.assertIn('value="radio_grant_all"', html)
-        self.assertIn('говорить вслух можно всем', html)
-        services.grant_radio_request(self.game, self.player)
-        html = self.client.get(reverse('ls:master_finale', args=[self.game.pk])).content.decode()
-        self.assertIn('ждёт выдачи', html)
-
-    def test_master_help_describes_physical_radio(self):
-        html = self.client.get(reverse('ls:master_help')).content.decode()
-        self.assertIn('5. Физические рации', html)
-        self.assertIn('Веб-чата нет', html)
-        self.assertNotIn('второго уровня', html)
-        self.assertNotIn('рация ±1', html)
-
-    def test_finale_choice_open_without_radio(self):
-        self.start(118)
-        services.finale_transition(self.game, 'closed', 'open')
-        self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
-        html = self.client.get(reverse('ls:finale')).content.decode()
-        self.assertIn('Сохранить выбор', html)
-        self.assertIn('Говорить вслух можно всем', html)

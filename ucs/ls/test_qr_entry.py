@@ -14,6 +14,7 @@ from django.urls import reverse
 
 from . import entry_link, qr, services
 from .views import SESSION_KEY
+from .tests import FIVE
 
 LOGIN = reverse('ls:login')
 MASTER = reverse('ls:master_index')
@@ -307,7 +308,7 @@ class ParseBaseTests(SimpleTestCase):
 @mock.patch.dict(os.environ, CLEAN_ENV, clear=True)
 class LoginEntryTests(TestCase):
     def setUp(self):
-        self.game = services.create_game('Сеанс', 'SECRET-QR-777', 'game', 1)
+        self.game = services.create_game('Сеанс', 'SECRET-QR-777', 'game', FIVE)
 
     def get(self, host, **extra):
         return self.client.get(LOGIN, HTTP_HOST=host, **extra)
@@ -422,7 +423,7 @@ class LoginEntryTests(TestCase):
 @mock.patch.dict(os.environ, CLEAN_ENV, clear=True)
 class MasterEntryTests(TestCase):
     def setUp(self):
-        self.game = services.create_game('Сеанс', 'SECRET-QR-888', 'game', 1)
+        self.game = services.create_game('Сеанс', 'SECRET-QR-888', 'game', FIVE)
         self.staff = get_user_model().objects.create_user('master', password='pw-qr-test', is_staff=True)
 
     def test_anonymous_and_player_cannot_open_master(self):

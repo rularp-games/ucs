@@ -20,13 +20,12 @@ dossier_count, archive_count), missing, total, script_ref, canon_ref.
 </div>
 <div class="panel table-wrap" id="roles">
 <table>
-  <tr><th>Позывной</th><th>Имя</th><th>Пол</th><th>Звено</th><th>Свои</th><th>Чужие</th><th>Не просм.</th><th>Досье</th><th>Архив</th><th>Материалы</th></tr>
+  <tr><th>Позывной</th><th>Имя</th><th>Пол</th><th>Свои</th><th>Чужие</th><th>Не просм.</th><th>Досье</th><th>Архив</th><th>Материалы</th></tr>
   {% for r in rows %}{% with p=r.player %}
   <tr id="r{{ p.pk }}">
     <td>{{ p.callsign }}</td>
     <td>{{ r.name }}</td>
     <td>{{ p.get_gender_display }}</td>
-    <td>{{ p.flight.name }}</td>
     <td class="mono">{{ p.own_count }}/{{ r.own_total }}</td>
     <td class="mono">{{ p.foreign_count }}</td>
     <td class="mono">{{ p.unseen_count }}</td>
@@ -38,11 +37,11 @@ dossier_count, archive_count), missing, total, script_ref, canon_ref.
     </span></td>
   </tr>
   {% endwith %}{% empty %}
-  <tr><td colspan="10" class="dim">В сеансе нет игроков.</td></tr>
+  <tr><td colspan="9" class="dim">В сеансе нет игроков.</td></tr>
   {% endfor %}
 </table>
 </div>
-<p class="dim mm-note">Ролей в сеансе: {{ rows|length }} из {{ total }}.{% if missing %} Не созданы в этом сеансе (взяты не все звенья):
+<p class="dim mm-note">Ролей в сеансе: {{ rows|length }} из {{ total }}.{% if missing %} Не в составе этого сеанса:
   {% for c in missing %}{{ c.callsign }}{% if not forloop.last %}, {% endif %}{% endfor %}.{% endif %}
   Свои фрагменты приходят на пост, когда игрок открывает пост или журнал; счётчики показывают уже выданное.</p>
 

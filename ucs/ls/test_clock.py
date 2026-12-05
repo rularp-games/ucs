@@ -12,11 +12,12 @@ from django.utils import timezone
 
 from . import engine, services
 from .loader import get_content
-from .models import FinaleClaim, FinaleEvent, FragmentDelivery, Game, Player, RadioMessage, TaskAttempt
+from .models import FinaleClaim, FinaleEvent, FragmentDelivery, Game, Player, TaskAttempt
+from .tests import FIVE, finale_to
 
 
 def new_game(code: str = 'CLOCK', started_minutes_ago: float | None = 10) -> Game:
-    game = services.create_game('Часы', code, 'game', 1)
+    game = services.create_game('Часы', code, 'game', FIVE)
     if started_minutes_ago is not None:
         game.started_at = timezone.now() - timedelta(minutes=started_minutes_ago)
         game.save()
@@ -169,38 +170,6 @@ class TaskTimeAcrossPauseTests(TestCase):
         self.assertAlmostEqual(self.player.tasks['fire']['issued_at'], issued + 100, delta=2)
 
 
-class PausedRadioTests(TestCase):
-    def setUp(self):
-        self.game = new_game()
-        self.player = self.game.players.get(callsign='Семь-Три')
-        self.player.cards = 1
-        self.player.save()
-        self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
-
-    def test_radio_request_and_cancel_frozen_while_paused(self):
-        self.assertTrue(services.buy(self.player, 'radio').ok)
-        services.pause_game(self.game)
-        self.client.post(reverse('ls:radio'), {'op': 'cancel'})
-        self.client.post(reverse('ls:radio'), {'text': 'приём'})
-        self.player.refresh_from_db()
-        self.assertEqual((self.player.cards, self.player.radio_loans.get().status), (0, 'pending'))
-        self.assertFalse(RadioMessage.objects.exists())
-        self.assertEqual(self.client.get(reverse('ls:radio')).status_code, 200)
-        services.resume_game(self.game)
-        self.client.post(reverse('ls:radio'), {'op': 'cancel'})
-        self.client.post(reverse('ls:radio'), {'text': 'приём'})
-        self.player.refresh_from_db()
-        self.assertEqual((self.player.cards, self.player.radio_loans.get().status), (1, 'cancelled'))
-        self.assertFalse(RadioMessage.objects.exists())
-
-    def test_master_radio_buttons_work_while_paused(self):
-        self.assertTrue(services.buy(self.player, 'radio').ok)
-        services.pause_game(self.game)
-        self.assertTrue(services.issue_radio(self.game, self.player).ok)
-        self.assertTrue(services.return_radio(self.game, self.player).ok)
-        self.assertEqual(self.player.radio_loans.get().status, 'returned')
-
-
 class PausedPlayerTests(TestCase):
     def setUp(self):
         self.game = new_game()
@@ -214,11 +183,11 @@ class PausedPlayerTests(TestCase):
     def test_no_sync_or_income_while_paused(self):
         self.assertIsNone(services.record_attempt(self.player, 'nav', True))
         self.assertIsNone(services.apply_deviation(self.player, 'nav'))
-        self.assertEqual(services.buy(self.player, 'radio'), services.PAUSED)
+        self.assertEqual(services.buy(self.player, 'extract'), services.PAUSED)
         self.assertEqual(services.redeem_codes(self.player, '6060'), [services.PAUSED])
         self.player.refresh_from_db()
-        self.assertEqual((self.player.sync_nav, self.player.cards, self.player.radio_level), (50, 2, 0))
-        self.assertFalse(self.player.radio_loans.exists())
+        self.assertEqual((self.player.sync_nav, self.player.cards), (50, 2))
+        self.assertFalse(self.player.purchases.exists())
         self.assertFalse(TaskAttempt.objects.filter(player=self.player).exists())
         self.assertFalse(self.player.archive_opens.exists())
 
@@ -271,7 +240,7 @@ class PausedFinaleTests(TestCase):
         return fin.phase, str(fin.revision)
 
     def test_finale_accepts_nothing_while_paused(self):
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         services.finale_declare(self.player, 'station', None, *self.rev())
         services.pause_game(self.game)
         self.assertEqual(services.finale_declare(self.player, 'refuse', None, *self.rev()), services.PAUSED)
@@ -333,6 +302,6 @@ class MasterPauseViewTests(TestCase):
     def test_resume_possible_with_finale_open(self):
         self.client.force_login(self.staff)
         self.client.post(self.url, {'op': 'pause'})
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         self.client.post(self.url, {'op': 'resume'})
         self.assertFalse(fresh(self.game).is_paused)

@@ -92,8 +92,9 @@ def plan(level: int, stage_no: int, rng: random.Random) -> tuple[int, int]:
     return form, min(stage_no, 2)
 
 
-def generate(param: str, found: dict, game, now: float, rng: random.Random | None = None) -> dict:
-    """Новая задача повышенной ступени. Целиком на сервере; в задаче — основание, по которому выдана."""
+def generate(param: str, found: dict, game, now: float, rng: random.Random | None = None, player=None) -> dict:
+    """Новая задача повышенной ступени. Целиком на сервере; в задаче — основание, по которому выдана.
+    `player` нужен «Строю»: уже встреченный игроком тип сбоя тяги называется по имени."""
     rng = rng or random.SystemRandom()
     level, stage = plan(found['level'], found['stage'], rng)
     seed = rng.getrandbits(32)
@@ -101,7 +102,8 @@ def generate(param: str, found: dict, game, now: float, rng: random.Random | Non
     if param == 'nav':
         task = engine.gen_nav(seed, level, stage, extra=True)
     elif param == 'move':
-        task = engine.gen_move(seed, level, stage, now, engine.hall_seed(game.pk, minutes, 'move'), extra=True)
+        task = engine.gen_move(seed, level, stage, now, engine.hall_seed(game.pk, minutes, 'move'), extra=True,
+                               glitches_seen=services.move_glitches_seen(player) if player is not None else ())
     elif param == 'parts':
         task = engine.gen_parts(seed, level, stage, engine.hall_seed(game.pk, minutes, 'parts'), extra=True)
     elif param == 'sense':
@@ -128,7 +130,7 @@ def current_task(player: Player, param: str, found: dict, now: float) -> dict:
         fresh = Player.objects.select_for_update().select_related('game').get(pk=player.pk)
         task = fresh.tasks.get(key)
         if not _fits(task, found):
-            task = generate(param, found, fresh.game, now)
+            task = generate(param, found, fresh.game, now, player=fresh)
             fresh.tasks[key] = task
             fresh.save(update_fields=['tasks'])
     player.tasks = fresh.tasks
@@ -190,7 +192,7 @@ def _normal_next(player: Player, minutes: float | None) -> dict | None:
 
 
 def _result(request, param: str, kind: str, note: str = ''):
-    player = Player.objects.select_related('game', 'flight').get(pk=request.player.pk)
+    player = Player.objects.select_related('game').get(pk=request.player.pk)
     request.player = player
     minutes = player.game.game_minutes()
     stopped = closed_reason(player.game)

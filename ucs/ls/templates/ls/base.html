@@ -170,7 +170,6 @@
         <a href="{% url 'ls:codes' %}"{% if active == 'codes' %} class="on"{% endif %}>Коды</a>
         {% endif %}
         <a href="{% url 'ls:known' %}"{% if active == 'known' %} class="on"{% endif %}>Журнал</a>
-        {% if radio_status == 'pending' or radio_status == 'issued' %}<a href="{% url 'ls:radio' %}"{% if active == 'radio' %} class="on"{% endif %}>Рация</a>{% endif %}
         {% if help_url %}<a href="{{ help_url }}"{% if active == 'help' %} class="on"{% endif %}>Справка</a>{% endif %}
       {% else %}
         <a href="{% url 'ls:login' %}"{% if active == 'login' %} class="on"{% endif %}>Вход</a>
@@ -182,7 +181,7 @@
 {% block live %}{% if player %}{% url 'ls:live_state' as live_url %}{% if live_url %}
 <div id="live-bar" class="live-bar noprint" role="status" aria-live="polite" hidden
      data-url="{{ live_url }}" data-page="{{ active|default:'' }}" data-post="{% url 'ls:post' %}"
-     data-known="{% url 'ls:known' %}"{% if radio_status == 'pending' or radio_status == 'issued' %} data-radio="{% url 'ls:radio' %}"{% endif %}></div>
+     data-known="{% url 'ls:known' %}"></div>
 {% endif %}{% endif %}{% endblock %}
 <main class="{% block mainclass %}{% endblock %}">
   {% if messages %}
@@ -227,14 +226,8 @@
   var bar = document.getElementById('live-bar');
   if (!bar || !window.fetch) return;
   var d = bar.dataset, page = d.page, base = null, fails = 0, hiddenUnseen = 0;
-  var previousPaused = null, resumed = false, radioSeen = null;
+  var previousPaused = null, resumed = false;
   var SEEN = 'ls-seen-dark-call';
-  // Физическая рация: только статус выдачи (none / pending / issued) и номер выдачи, никаких сообщений.
-  var RADIO_TEXT = {
-    pending: 'Мастер открыл запрос рации. Поднимите руку и дождитесь выдачи.',
-    issued: 'Мастер выдал рацию.',
-    none: 'Рация закрыта: возвращена мастеру или запрос отменён.'
-  };
   function store(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* без хранилища */ } }
   function read(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
   function busy() {
@@ -276,11 +269,9 @@
     if (previousPaused === true && !s.paused) resumed = true;
     if (s.paused) resumed = false;
     previousPaused = s.paused;
-    var radioNow = s.radio + ':' + s.radio_id;
     if (base === null) {
       base = s;
       hiddenUnseen = s.unseen;
-      radioSeen = radioNow;
     }
     if (s.in_dark && (page === 'post' || page === 'codes')) store(SEEN, String(s.dark_id));
     var list = [];
@@ -306,18 +297,6 @@
       if (page !== 'known' && s.unseen > hiddenUnseen) {
         list.push(item('', 'Контрольная сумма не совпадает. Посторонние данные.', d.known + '#new', 'Журнал',
           function () { hiddenUnseen = s.unseen; apply(s); }));
-      }
-    }
-    // Выдача, возврат или отмена рации мастером: страница рации обновляется, если ничего не открыто,
-    // остальные страницы показывают полосу и не теряют ввод.
-    if (radioNow !== radioSeen && page !== 'post') {
-      if (page === 'radio') {
-        if (!busy()) { location.reload(); return; }
-        list.push(item('', 'Статус рации изменился.', null, 'Обновить'));
-      } else {
-        var open = s.radio === 'pending' || s.radio === 'issued';
-        list.push(item(open ? 'warn' : '', RADIO_TEXT[s.radio] || RADIO_TEXT.none, open ? (d.radio || d.post) : null,
-          open ? (d.radio ? 'Рация' : 'К посту') : '', function () { radioSeen = radioNow; apply(s); }));
       }
     }
     render(list);

@@ -1,21 +1,52 @@
 {% extends "ls/master_base.html" %}
 {% block title %}Финал · {{ game.title }}{% endblock %}
+{% block style %}
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+  .steps li { padding: 4px 10px; border: 1px solid var(--line); border-radius: 3px; font: 13px ui-monospace, monospace; color: var(--dim); }
+  .steps li.done { color: var(--ok); border-color: var(--ok); }
+  .steps li.now { color: #e4f1fb; border-color: var(--accent); background: #17314a; font-weight: 600; }
+  .step-now { font: 600 22px ui-monospace, monospace; margin: 0 0 6px; }
+  .step-act { display: grid; gap: 10px; }
+  .step-act form { margin: 0; display: grid; gap: 4px; }
+  .step-act button { justify-content: flex-start; text-align: left; }
+  .step-act .sees { font-size: 14px; color: var(--dim); }
+  .ready { font-size: 15px; }
+  .ready b { font-family: ui-monospace, monospace; }
+{% endblock %}
 {% block content %}
 <p><a href="{% url 'ls:master_game' game.pk %}">&larr; {{ game.title }}</a></p>
-<h2>Сбой системы свой–чужой <span class="dim">· {{ finale.get_phase_display }}</span></h2>
-<div class="panel row">
-  <div class="grow">Готовность: заявок <b class="mono">{{ declared }}</b> из {{ rows|length }} · подтверждённых пусков <b class="mono">{{ confirmed }}</b></div>
-  {% if finale.phase == 'closed' %}
-  <form method="post" onsubmit="return confirm('Открыть ручной выбор для всех постов?');">{% csrf_token %}
-    <input type="hidden" name="expect" value="{{ finale.phase }}"><button name="op" value="open" class="primary">Открыть «Сбой системы свой–чужой»</button></form>
-  {% elif finale.phase == 'open' %}
-  <form method="post" onsubmit="return confirm('Зафиксировать выбор всех постов? Менять заявки станет нельзя.');">{% csrf_token %}
-    <input type="hidden" name="expect" value="{{ finale.phase }}"><button name="op" value="locked" class="primary">Зафиксировать выбор</button></form>
-  {% elif finale.phase == 'locked' %}
-  <form method="post" onsubmit="return confirm('Разрешить одновременно? Итог необратим.');">{% csrf_token %}
-    <input type="hidden" name="expect" value="{{ finale.phase }}"><button name="op" value="resolved" class="danger">Разрешить одновременно</button></form>
+<h2>Сбой системы свой–чужой</h2>
+<div class="panel">
+  <ol class="steps">{% for st in steps %}<li class="{{ st.state }}">{{ forloop.counter0 }}. {{ st.title }}</li>{% endfor %}</ol>
+  <div class="step-now">Сейчас: {{ finale.get_phase_display }}</div>
+  <div class="step-act">
+    {% if next %}
+    <form method="post" onsubmit="return confirm('Шаг «{{ next.title|escapejs }}». Игроки увидят: {{ next.preview|escapejs }}');">
+      {% csrf_token %}<input type="hidden" name="expect" value="{{ finale.phase }}">
+      <button name="op" value="{{ next.key }}" class="{% if next.key == 'resolved' %}danger{% else %}primary{% endif %}">Дальше: {{ next.title }}</button>
+      <span class="sees">Что увидят игроки: {{ next.preview }}{% if next.key == 'resolved' %} Итог необратим; повтор кнопки второго залпа не создаёт.{% endif %}</span>
+    </form>
+    {% else %}
+    <p class="dim" style="margin:0">Финал разрешён. Итог ниже и на постах.</p>
+    {% endif %}
+    {% if prev %}
+    <form method="post" onsubmit="return confirm('Вернуться на шаг «{{ prev.title|escapejs }}»?');">
+      {% csrf_token %}<input type="hidden" name="expect" value="{{ finale.phase }}">
+      <button name="op" value="{{ prev.key }}" class="small">Назад: {{ prev.title }}</button>
+      <span class="sees">Откат безопасен до фиксации: сохранённые заявки остаются. Игроки увидят: {{ prev.preview }}</span>
+    </form>
+    {% endif %}
+  </div>
+  <p style="margin:10px 0 0"><a class="btn small" href="">Обновить</a></p>
+</div>
+
+<div class="panel ready">
+  {% if finale.phase == 'locked' %}
+  Подтвердили <b>{{ confirmed }}</b> из {{ to_confirm }}, кому нужно подтверждение · выбор сохранили {{ declared }} из {{ rows|length }}.
+  Закрывать шаг по видимой готовности всех, а не по первому готовому; неподтверждённое действие не исполняется.
+  {% else %}
+  Выбор сохранили <b>{{ declared }}</b> из {{ rows|length }}{% if finale.phase != 'open' %} <span class="dim">(выбор открывается на шаге «выбор открыт»)</span>{% endif %}.
   {% endif %}
-  <a class="btn" href="">Обновить</a>
 </div>
 
 {% if finale.phase == 'resolved' %}
@@ -25,36 +56,27 @@
   <div>Уничтожены: {{ destroyed|join:", "|default:"—" }}</div>
   <div>Уклонение погасило пуск: {{ evaded|join:", "|default:"—" }}</div>
   <div>Пуски: {{ launch_lines|join:"; "|default:"—" }}</div>
-  <div>Заявка на пуск без подтверждения (пуска нет): {{ unconfirmed|join:", "|default:"—" }}</div>
+  <div>Заявка на действие без подтверждения (действия нет): {{ unconfirmed|join:", "|default:"—" }}</div>
 </div>
 {% endif %}
 
-<h2>Заявки</h2>
+<h2>Готовность</h2>
 <div class="panel table-wrap"><table>
-  <tr><th>Позывной</th><th>Звено</th><th>Заявка</th><th>Смен</th><th>Подтверждение</th><th>Движение / Питание</th><th>Уклонение</th><th>Рация</th></tr>
+  <tr><th>Позывной</th><th>Выбор</th><th>Смен</th><th>Подтверждение</th><th>Движение / Питание</th><th>Уклонение</th></tr>
   {% for r in rows %}
-  <tr><td>{{ r.player.callsign }}</td><td>{{ r.player.flight.name }}</td><td>{{ r.claim }}</td>
+  <tr><td>{{ r.player.callsign }}</td><td>{% if r.c %}{{ r.claim }}{% else %}<span class="dim">не сохранён</span>{% endif %}</td>
     <td class="mono">{{ r.c.changes|default:"0" }}</td>
-    <td>{% if r.c.confirmed_at %}подтверждён {{ r.c.confirmed_at|date:"H:i:s" }}{% elif r.c.aborted_at %}отменён{% else %}—{% endif %}</td>
+    <td>{% if r.c.confirmed_at %}<span class="tag open">подтверждено {{ r.c.confirmed_at|date:"H:i:s" }}</span>{% elif r.c.aborted_at %}отозвано{% elif finale.phase == 'locked' and r.needs_confirm %}<span class="tag closed">ждёт</span>{% elif r.c and not r.needs_confirm %}<span class="dim">не нужно</span>{% else %}—{% endif %}</td>
     <td class="mono">{{ r.move }} / {{ r.energy }}</td>
-    <td>{% if r.evade %}доступно{% if r.granted %} (допуск){% endif %}{% elif finale.phase == 'closed' or finale.phase == 'open' %}
+    <td>{% if r.evade %}доступно{% if r.granted %} (допуск){% endif %}{% elif can_grant %}
       <form method="post">{% csrf_token %}<input type="hidden" name="op" value="grant_evade"><input type="hidden" name="player" value="{{ r.player.pk }}"><button class="small">выдать</button></form>
-      {% else %}нет{% endif %}</td>
-    <td>{% if r.radio_status == 'issued' %}<span class="tag open">у игрока</span>{% elif r.radio_status == 'pending' %}<span class="tag closed">ждёт выдачи</span>{% elif finale.phase != 'resolved' %}
-      <form method="post">{% csrf_token %}<input type="hidden" name="op" value="radio_grant"><input type="hidden" name="player" value="{{ r.player.pk }}"><button class="small">бесплатный запрос</button></form>{% else %}—{% endif %}</td></tr>
+      {% else %}нет{% endif %}</td></tr>
   {% endfor %}
 </table></div>
-<form method="post" class="row">
-  {% csrf_token %}
-  {% if finale.phase == 'closed' or finale.phase == 'open' %}<button name="op" value="grant_evade" class="small">Уклонение всем</button>{% endif %}
-  {% if finale.phase != 'resolved' %}<button name="op" value="radio_grant_all" class="small" onclick="return confirm('Создать бесплатный запрос рации всем? Выдачу подтверждайте на странице игры.');">Бесплатный запрос рации всем</button>{% endif %}
-</form>
-<p class="dim" style="font-size:13px">Рация для финала не нужна: в общем финале говорить вслух можно всем. Бесплатный запрос только ставит игрока в очередь; рацию выдают руками и отмечают «Выдана» на <a href="{% url 'ls:master_game' game.pk %}#radio">странице игры</a>.</p>
-{% if finale.phase == 'open' %}
-<form method="post" style="margin:12px 0" onsubmit="return confirm('Вернуть финал в закрытый? Посты вернутся к работам.');">{% csrf_token %}
-  <input type="hidden" name="expect" value="{{ finale.phase }}"><button name="op" value="closed">Вернуть в закрытый</button></form>
+{% if can_grant %}
+<form method="post" class="row">{% csrf_token %}<button name="op" value="grant_evade" class="small">Уклонение всем</button></form>
 {% endif %}
-<p class="dim" style="font-size:13px">Базовые пять действий (пуск по станции, по себе, по борту, курс от станции, отказ) доступны всем после открытия, независимо от синхронизации. Уклонение — при Движении и Питании от 50% или по допуску; выдаётся только до фиксации. Чужие заявки игрокам не показываются.</p>
+<p class="dim" style="font-size:13px">Базовые пять действий (пуск по станции, по себе, по борту, курс от станции, отказ) доступны всем на шаге выбора, независимо от синхронизации. Уклонение — при Движении и Питании от 50% на начало финала или по допуску; выдаётся только до фиксации. Чужие выборы игрокам не показываются. С шага «потеряно соединение» экипажи говорят вслух, без устройств.</p>
 
 <h2>Журнал финала</h2>
 <div class="panel table-wrap"><table>

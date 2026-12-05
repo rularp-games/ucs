@@ -19,11 +19,16 @@ from django.utils import timezone
 from . import engine, services
 from .loader import (ContentError, MEMORY_THEME_TITLES, get_content, parse_content, render_gender)
 from .models import (ArchiveOpen, DarkEntry, Finale, FinaleClaim, FinaleEvent, FragmentDelivery, Game, Player,
-                     Purchase, RadioLoan, RadioMessage, TaskAttempt, Token)
+                     Purchase, TaskAttempt, Token)
+
+# Пять ролей для общих проверок: первые пять в порядке контента (Один-Один, Семь-Три, Два-Два,
+# Девять-Один, Четыре-Ноль). Состав набран вручную, как это может сделать мастер.
+FIVE = ('f1c1', 'f1c2', 'f1c3', 'f1c4', 'f1c5')
+TEN = FIVE + ('f2c1', 'f2c2', 'f2c3', 'f2c4', 'f2c5')
 
 
-def make_game(flights: int = 1, started_minutes_ago: float | None = None) -> Game:
-    game = services.create_game('Тест', 'TEST', 'game', flights)
+def make_game(roster=FIVE, started_minutes_ago: float | None = None) -> Game:
+    game = services.create_game('Тест', 'TEST', 'game', roster, seed=1)
     if started_minutes_ago is not None:
         game.started_at = timezone.now() - timedelta(minutes=started_minutes_ago)
         game.save()
@@ -36,7 +41,7 @@ def login(client, game: Game, player: Player) -> None:
 
 
 def first_player(game: Game) -> Player:
-    """Игрок для общих проверок: Семь-Три (квадрат), второй в первом звене."""
+    """Игрок для общих проверок: Семь-Три (квадрат), вторая роль контента."""
     return game.players.get(callsign='Семь-Три')
 
 
@@ -70,6 +75,16 @@ def at_minute(game: Game, minutes: float) -> Game:
     game.clock_offset_seconds = int(minutes * 60)
     game.save()
     return game
+
+
+def finale_to(game: Game, phase: str) -> None:
+    """Провести финал по шагам вперёд до `phase` (как мастер кнопкой «Дальше»)."""
+    current = services.finale_phase(game)
+    while current != phase:
+        step = services.next_step(current)
+        outcome = services.finale_transition(game, current, step)
+        assert outcome.ok, outcome.message
+        current = step
 
 
 def load_yaml() -> dict:
@@ -255,7 +270,8 @@ class NavModelTests(SimpleTestCase):
                 self.assertTrue(3 <= t['n'] <= 5)
                 self.assertTrue(-2 <= t['dx'] <= 2 and -2 <= t['dy'] <= 2 and (t['dx'] or t['dy']))
                 self.assertEqual(self.cell_of(task['exit']), (t['x'] + t['n'] * t['dx'], t['y'] + t['n'] * t['dy']))
-                self.assertIn(f'через {t["n"]} тактов', task['exit_text'])
+                word = {3: 'такта', 4: 'такта', 5: 'тактов'}[t['n']]
+                self.assertIn(f'через {t["n"]} {word}.', task['exit_text'])
         short = engine.gen_nav(3, 75, 3)
         self.assertEqual(short['cards'], [])
         self.assertEqual(engine.nav_expected(short), [short['exit']])
@@ -830,12 +846,8 @@ class ContentTests(SimpleTestCase):
     def test_default_content_loads(self):
         content = get_content('game')
         self.assertEqual(len(content.program), 8)
-        self.assertEqual(len(content.flights), 3)
+        self.assertFalse(hasattr(content, 'flights'))
         self.assertEqual(len(content.characters), 15)
-        self.assertEqual([len(f.characters) for f in content.flights], [5, 5, 5])
-        self.assertEqual([f.name for f in content.flights], ['Звено 1', 'Звено 2', 'Звено 3'])
-        for flight in content.flights:
-            self.assertEqual(len({c.symbol for c in flight.characters}), 5)
         self.assertEqual(len({c.callsign for c in content.characters}), 15)
         locks = {p.id: p.not_before for p in content.program}
         self.assertLessEqual(max(locks['p3'], locks['p6']), 55)       # переход и слияние к 55-й
@@ -850,9 +862,8 @@ class ContentTests(SimpleTestCase):
     def test_no_imps_anywhere(self):
         content = get_content('game')
         self.assertFalse(any(hasattr(c, 'is_imp') for c in content.characters))
-        for flight in load_yaml()['flights']:
-            for c in flight['characters']:
-                self.assertNotIn('is_imp', c)
+        for c in load_yaml()['characters']:
+            self.assertNotIn('is_imp', c)
 
     def test_memory_structure_is_kept(self):
         for c in get_content('game').characters:
@@ -944,40 +955,45 @@ class ContentTests(SimpleTestCase):
 
     def test_loader_ignores_memory_not_before(self):
         data = load_yaml()
-        memory = data['flights'][0]['characters'][0]['memory']
+        memory = data['characters'][0]['memory']
         memory[2], memory[3] = memory[3], memory[2]
         with self.assertRaises(ContentError):
             parse_content(data)
         data = load_yaml()
-        data['flights'][0]['characters'][0]['memory'][1]['not_before'] = 99     # устарело: время из schedule
+        data['characters'][0]['memory'][1]['not_before'] = 99     # устарело: время из schedule
         content = parse_content(data)
         self.assertEqual(content.schedule.memory['memory'], 18)
     def test_loader_rejects_missing_dossier(self):
         data = load_yaml()
-        del data['flights'][0]['characters'][0]['dossier']['death']
+        del data['characters'][0]['dossier']['death']
         with self.assertRaises(ContentError):
             parse_content(data)
 
     def test_loader_rejects_duplicate_callsign(self):
         data = load_yaml()
-        data['flights'][1]['characters'][0]['callsign'] = data['flights'][0]['characters'][0]['callsign']
+        data['characters'][5]['callsign'] = data['characters'][0]['callsign']
         with self.assertRaises(ContentError):
             parse_content(data)
 
-    def test_loader_rejects_repeated_symbol_in_flight(self):
+    def test_symbols_are_plain_labels_and_may_repeat(self):
         data = load_yaml()
-        chars = data['flights'][0]['characters']
+        chars = data['characters']
         chars[1]['symbol'] = chars[0]['symbol']
+        self.assertEqual(parse_content(data).characters[1].symbol, chars[0]['symbol'])
+
+    def test_loader_rejects_flights_and_static_dark_groups(self):
+        data = load_yaml()
+        data['flights'] = [{'name': 'Звено 1', 'characters': data.pop('characters')}]
+        with self.assertRaises(ContentError):
+            parse_content(data)
+        data = load_yaml()
+        data['dark_groups'] = [{'at': 25, 'callsigns': ['Один-Один']}]
         with self.assertRaises(ContentError):
             parse_content(data)
 
-    def test_loader_requires_five_per_flight_and_no_imp(self):
+    def test_loader_ignores_extra_fields(self):
         data = load_yaml()
-        del data['flights'][2]['characters'][4]
-        with self.assertRaises(ContentError):
-            parse_content(data)
-        data = load_yaml()
-        data['flights'][2]['characters'][1]['is_imp'] = True     # лишнее поле ни на что не влияет
+        data['characters'][11]['is_imp'] = True     # лишнее поле ни на что не влияет
         parse_content(data)
 
     def test_loader_rejects_bad_archive_codes(self):
@@ -1063,24 +1079,24 @@ class GenderContentTests(SimpleTestCase):
     def test_loader_rejects_bad_gender_and_names(self):
         for bad in ('x', '', None):
             data = load_yaml()
-            data['flights'][0]['characters'][0]['gender'] = bad
+            data['characters'][0]['gender'] = bad
             with self.assertRaises(ContentError, msg=bad):
                 parse_content(data)
         data = load_yaml()
-        del data['flights'][0]['characters'][0]['names']['f']
+        del data['characters'][0]['names']['f']
         with self.assertRaises(ContentError):
             parse_content(data)
         data = load_yaml()
-        del data['flights'][0]['characters'][0]['gender']
+        del data['characters'][0]['gender']
         with self.assertRaises(ContentError):
             parse_content(data)
 
     def test_loader_rejects_broken_marks(self):
         def memory_text(data, text):
-            data['flights'][0]['characters'][1]['memory'][0]['text'] = text
+            data['characters'][1]['memory'][0]['text'] = text
 
         def dossier_text(data, text):
-            data['flights'][0]['characters'][1]['dossier']['life'] = text
+            data['characters'][1]['dossier']['life'] = text
 
         def program_text(data, text):
             data['program'][0]['text'] = text
@@ -1707,7 +1723,7 @@ class DebriefTests(TestCase):
 
 class DarkTests(TestCase):
     def setUp(self):
-        self.game = make_game(flights=2, started_minutes_ago=30)
+        self.game = make_game(TEN, started_minutes_ago=30)
 
     def test_issue_dark_entry_records_call_only(self):
         group = list(self.game.players.all()[:3]) + [self.game.players.order_by('-id').first()]
@@ -1762,7 +1778,7 @@ class DarkTests(TestCase):
     def test_master_cannot_send_player_of_another_game(self):
         staff = get_user_model().objects.create_user('master', password='x', is_staff=True)
         self.client.force_login(staff)
-        other = services.create_game('Другая', 'OTHER', 'game', 1)
+        other = services.create_game('Другая', 'OTHER', 'game', FIVE)
         self.client.post(reverse('ls:master_action', args=[self.game.pk]),
                          {'op': 'dark', 'players': [first_player(other).pk]})
         self.assertFalse(DarkEntry.objects.exists())
@@ -2003,7 +2019,7 @@ class GenderTests(TestCase):
         return player
 
     def test_create_game_takes_gender_from_content(self):
-        game = services.create_game('Все', 'ALL', 'game', 3)
+        game = services.create_game('Все', 'ALL', 'game')
         for c in get_content('game').characters:
             self.assertEqual(game.players.get(callsign=c.callsign).gender, c.gender, c.callsign)
         self.assertEqual(player_by(game, 'Семь-Три').gender, 'm')
@@ -2011,10 +2027,10 @@ class GenderTests(TestCase):
 
     def test_game_genders_cover_every_character(self):
         self.set_gender('Семь-Три', 'f')
-        genders = services.game_genders(self.game)                 # в игре одно звено из трёх
+        genders = services.game_genders(self.game)                 # в игре пять ролей из пятнадцати
         self.assertEqual(len(genders), 15)
         self.assertEqual(genders['Семь-Три'], 'f')
-        self.assertEqual(genders['Три-Три'], 'm')                  # звена нет в игре: пол из контента
+        self.assertEqual(genders['Три-Три'], 'm')                  # роли нет в игре: пол из контента
 
     def test_master_changes_gender(self):
         player = player_by(self.game, 'Девять-Один')
@@ -2037,7 +2053,7 @@ class GenderTests(TestCase):
         self.assertIn('<th>Пол</th>', html)
         self.assertIn('Савва Гордеев', html)
         self.assertNotIn('Соня Гордеева', html)
-        self.assertIn('не перерисовываются', html)
+        self.assertIn('сразу показываются в новом роде', html)
         self.client.post(self.url, {'op': 'gender:f', 'player': player.pk})
         html = self.client.get(url).content.decode()
         self.assertIn('Соня Гордеева', html)
@@ -2088,27 +2104,34 @@ class GenderTests(TestCase):
         self.assertIn('Ахмеров.', outcome.payload)
         self.assertIn('вывел из горящего отсека', outcome.payload)
 
-    def test_fragment_text_is_fixed_at_delivery(self):
+    def test_fragment_text_follows_current_gender(self):
+        """Выданный фрагмент хранится с метками: смена пола сразу видна в журнале, без новой выдачи."""
         four = self.set_gender('Четыре-Ноль', 'f')
         services.sync_fragments(four)
-        arrival = four.fragments.get(trigger='own:arrival').text
-        self.assertIn('Елена Брагина', arrival)
-        self.assertNotIn('{', arrival)
-        self.set_gender('Четыре-Ноль', 'm')                        # выданное не перерисовывается
-        four.refresh_from_db()
-        services.sync_fragments(four)
-        self.assertEqual(four.fragments.get(trigger='own:arrival').text, arrival)
+        delivery = four.fragments.get(trigger='own:arrival')
+        self.assertIn('{Четыре-Ноль:', delivery.text)
         login(self.client, self.game, four)
         html = main_html(self.client.get(reverse('ls:known')))
         self.assertIn('Елена Брагина', html)
         self.assertNotIn('{', html)
+        self.set_gender('Четыре-Ноль', 'm')
+        services.sync_fragments(four)
+        self.assertEqual(four.fragments.get(trigger='own:arrival').text, delivery.text)   # новой выдачи нет
+        html = main_html(self.client.get(reverse('ls:known')))
+        self.assertIn('Ефим Брагин', html)
+        self.assertNotIn('Елена Брагина', html)
+        self.assertNotIn('{', html)
 
-    def test_name_fragment_follows_gender_until_delivered(self):
+    def test_name_fragment_follows_gender(self):
         player = self.set_gender('Семь-Три', 'f')
         services.sync_fragments(player)
-        self.assertIn('«Инна»', player.fragments.get(trigger='own:name').text)
+        genders = services.game_genders(self.game)
+        self.assertIn('«Инна»', services.shown(player.fragments.get(trigger='own:name').text, genders))
+        self.set_gender('Семь-Три', 'm')
+        genders = services.game_genders(self.game)
+        self.assertIn('«Илья»', services.shown(player.fragments.get(trigger='own:name').text, genders))
 
-    def test_dossier_purchase_stores_rendered_text(self):
+    def test_dossier_purchase_shows_current_gender(self):
         player = player_by(self.game, 'Семь-Три')
         player.cards = 5
         player.save()
@@ -2127,7 +2150,7 @@ class GenderTests(TestCase):
         self.assertTrue(all('{' not in t for t in texts))
 
     def test_no_player_visible_text_has_braces(self):
-        game = services.create_game('Все', 'ALL', 'game', 3)
+        game = services.create_game('Все', 'ALL', 'game')
         game.started_at = timezone.now() - timedelta(minutes=120)
         game.save()
         codes = ' '.join(e.code for e in get_content('game').archive)
@@ -2143,8 +2166,9 @@ class GenderTests(TestCase):
                 for kind, choice in purchases:
                     player.refresh_from_db()
                     shown.append(services.buy(player, kind, choice).payload)
-            shown += Purchase.objects.values_list('payload', flat=True)
-            shown += FragmentDelivery.objects.values_list('text', flat=True)
+            genders = services.game_genders(game)
+            shown += [services.shown(t, genders) for t in Purchase.objects.values_list('payload', flat=True)]
+            shown += [services.shown(t, genders) for t in FragmentDelivery.objects.values_list('text', flat=True)]
             self.assertGreater(len(shown), 400)
             for text in shown:
                 self.assertNotIn('{', text)
@@ -2279,8 +2303,8 @@ class CardTests(TestCase):
         purchase = Purchase.objects.get()
         char_id, part = purchase.key.split(':')
         self.assertEqual(part, 'life')
-        self.assertIn(char_id, {c.id for c in content.flight_characters(self.player.character_id)})
-        self.assertEqual(purchase.payload, shown(self.game, content.character(char_id).dossier['life']))
+        self.assertIn(char_id, set(FIVE))
+        self.assertEqual(purchase.payload, content.character(char_id).dossier['life'])     # с метками рода
         callsigns = [c.callsign.casefold() for c in content.characters]
         self.assertFalse(any(cs in outcome.payload.casefold() for cs in callsigns))
 
@@ -2313,7 +2337,7 @@ class CardTests(TestCase):
         outcome = services.buy(self.reload(), 'flight', 'case:0')
         self.assertTrue(outcome.ok)
         self.assertTrue(outcome.payload.startswith('Дело А · Смерть'))
-        self.assertEqual(Purchase.objects.last().payload, shown(self.game, content.character(char_a).dossier['death']))
+        self.assertEqual(Purchase.objects.last().payload, content.character(char_a).dossier['death'])
         self.assertIn('Пока нет', services.buy(self.reload(), 'flight', 'case:0').message)    # передача с 70
         at_minute(self.game, 70)
         outcome = services.buy(self.reload(), 'flight', 'case:0')
@@ -2337,19 +2361,29 @@ class CardTests(TestCase):
         at_minute(self.game, 20)
         self.assertTrue(services.buy(self.reload(), 'flight', 'new').ok)
 
-    def test_dossier_only_own_flight(self):
-        content = get_content('game')
-        game = services.create_game('Три звена', 'THREE', 'game', 3)
+    def test_dossier_deck_is_all_present_roles(self):
+        """Колода досье — все роли состава (своя тоже), отсутствующих в игре в ней нет."""
+        roster = ('f1c1', 'f2c5', 'f1c2', 'f1c3', 'f3c5', 'f3c2', 'f2c2')
+        game = services.create_game('Семь', 'SEVEN', 'game', roster, seed=1)
         at_minute(game, 120)
         for player in game.players.all():
-            player.cards = 5
+            player.cards = 8
             player.save()
-            for _ in range(5):
+            for _ in range(7):
                 self.assertTrue(services.buy(player, 'flight', 'new').ok)
-            own = {c.id for c in content.flight_characters(player.character_id)}
+            self.assertIn('Все дела уже открыты', services.buy(player, 'flight', 'new').message)
             keys = list(player.purchases.values_list('key', flat=True))
-            self.assertEqual({k.split(':')[0] for k in keys}, own, player.callsign)
-            self.assertEqual(len(keys), 5)
+            self.assertEqual({k.split(':')[0] for k in keys}, set(roster), player.callsign)
+
+    def test_dossier_fifteen_cases_get_labels(self):
+        game = services.create_game('Все', 'ALL15', 'game', seed=1)
+        at_minute(game, 120)
+        player = first_player(game)
+        player.cards = 15
+        player.save()
+        labels = [services.buy(player, 'flight', 'new').payload.split(' · ')[0] for _ in range(15)]
+        self.assertEqual(len(set(labels)), 15)
+        self.assertEqual(labels[-1], 'Дело Р')
 
     def test_dossier_labels_are_independent_between_players(self):
         at_minute(self.game, 30)
@@ -2397,23 +2431,12 @@ class CardTests(TestCase):
         life, death = (shown(self.game, content.character(key_a).dossier[p]) for p in ('life', 'death'))
         self.assertLess(html.index(life[:30]), html.index(death[:30]))
         self.assertLess(html.index(death[:30]), html.index('Дело Б'))
-    def test_radio_is_one_physical_request(self):
-        """Рация одного уровня: один допуск — один запрос; повтор ничего не списывает, уровня нет."""
-        at_minute(self.game, 30)
-        outcome = services.buy(self.player, 'radio')
-        self.assertTrue(outcome.ok)
-        self.assertEqual(outcome.message, services.RADIO_REQUESTED)
-        self.assertEqual(outcome.payload, '')
-        self.assertEqual(services.buy(self.player, 'radio').level, 'warn')
-        self.assertEqual((self.reload().cards, self.player.radio_level), (9, 0))
-        self.assertEqual(list(RadioLoan.objects.values_list('status', 'paid')), [('pending', True)])
-        self.assertEqual(list(Purchase.objects.values_list('kind', flat=True)), ['radio'])
-
     def test_cards_page_buttons(self):
         login(self.client, self.game, self.player)
         response = self.client.get(reverse('ls:cards'))
-        for title in ('Перехват чужого буфера', 'Сброс реестра звена', 'Сброс архивного сектора', 'Физическая рация'):
+        for title in ('Перехват чужого буфера', 'Сброс реестра экипажей', 'Сброс архивного сектора'):
             self.assertContains(response, title)
+        self.assertNotContains(response, 'Физическая рация')
         for gone in ('О себе', 'О программе', '<span>Связь</span>', '<span>Попадание</span>', 'Что со мной сейчас?'):
             self.assertNotContains(response, gone)
 
@@ -2479,51 +2502,6 @@ class CardTests(TestCase):
         self.assertEqual(self.player.archive_opens.count(), 11)
 
 
-# --- Рация ------------------------------------------------------------------
-
-class RadioTests(TestCase):
-    def setUp(self):
-        self.game = make_game()
-        self.player = first_player(self.game)
-        login(self.client, self.game, self.player)
-
-    def test_radio_page_is_status_without_radio(self):
-        response = self.client.get(reverse('ls:radio'))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual((response.context['radio_status'], response.context['radio_loan']), ('none', None))
-        self.assertFalse(response.context['has_radio'])
-
-    def test_legacy_radio_level_does_not_give_radio(self):
-        self.player.radio_level = 2
-        self.player.save()
-        RadioMessage.objects.create(game=self.game, player=self.player, text='Старый эфир')
-        response = self.client.get(reverse('ls:radio'))
-        self.assertEqual(response.context['radio_status'], 'none')
-        self.assertFalse(response.context['has_radio'])
-        self.assertNotContains(response, 'Старый эфир')
-        self.assertNotContains(response, '<textarea')
-        self.assertFalse(self.client.get(reverse('ls:post')).context['has_radio'])
-
-    def test_text_post_writes_no_message(self):
-        RadioLoan.objects.create(player=self.player, status='issued', issued_at=timezone.now(), paid=False)
-        response = self.client.post(reverse('ls:radio'), {'text': 'Слышу вас'})
-        self.assertRedirects(response, reverse('ls:radio'))
-        self.assertFalse(RadioMessage.objects.exists())
-        self.assertNotContains(self.client.get(reverse('ls:radio')), 'Слышу вас')
-
-    def test_context_follows_loan(self):
-        loan = RadioLoan.objects.create(player=self.player, status='pending', paid=False)
-        response = self.client.get(reverse('ls:post'))
-        self.assertEqual((response.context['radio_status'], response.context['radio_loan']), ('pending', loan))
-        self.assertFalse(response.context['has_radio'])
-        loan.status, loan.issued_at = 'issued', timezone.now()
-        loan.save()
-        response = self.client.get(reverse('ls:post'))
-        self.assertEqual(response.context['radio_status'], 'issued')
-        self.assertTrue(response.context['has_radio'])
-        self.assertNotContains(response, '>Эфир<')
-
-
 # --- Вход -------------------------------------------------------------------
 
 class LoginTests(TestCase):
@@ -2565,11 +2543,10 @@ class MasterTests(TestCase):
     def test_create_game_makes_players(self):
         self.client.force_login(self.staff)
         response = self.client.post(reverse('ls:master_index'), {
-            'title': 'Игра', 'code': 'abc', 'content': 'game', 'flights': '3',
+            'title': 'Игра', 'code': 'abc', 'content': 'game', 'players': '15',
         })
         game = Game.objects.get(code='abc')
         self.assertRedirects(response, reverse('ls:master_game', args=[game.pk]))
-        self.assertEqual([f.name for f in game.flights.all()], ['Звено 1', 'Звено 2', 'Звено 3'])
         self.assertEqual(game.players.count(), 15)
         self.assertFalse(Token.objects.exists())
         self.assertFalse(game.dark_entries.exists())
@@ -2578,25 +2555,28 @@ class MasterTests(TestCase):
         self.assertEqual(len(callsigns), 15)
         self.assertIn('Семь-Три', callsigns)
         self.assertIn('Восемь-Три', callsigns)
+        self.assertTrue(game.dark_schedule)
 
-    def test_flights_count_takes_first_flights_from_content(self):
-        game = make_game(2)
-        self.assertEqual(game.flights.count(), 2)
+    def test_roster_count_takes_roles_by_priority(self):
+        game = make_game(10)
         self.assertEqual(game.players.count(), 10)
+        expected = get_content('game').priority[:10]
+        self.assertEqual(set(game.players.values_list('character_id', flat=True)), set(expected))
         self.assertFalse(game.players.filter(callsign='Девять-Девять').exists())
 
-    def test_flights_count_is_limited_by_content(self):
+    def test_roster_count_is_limited(self):
         self.client.force_login(self.staff)
-        for flights in ('0', '4'):
+        for players in ('0', '4', '16', 'x'):
             self.client.post(reverse('ls:master_index'), {
-                'title': 'Игра', 'code': 'abc', 'content': 'game', 'flights': flights,
+                'title': 'Игра', 'code': 'abc', 'content': 'game', 'players': players,
             })
         self.assertFalse(Game.objects.exists())
-        with self.assertRaises(ValueError):
-            services.create_game('Игра', 'abc', 'game', 4)
+        for bad in (4, 16, ['f1c1', 'f1c2', 'f1c3', 'f1c4'], ['f1c1'] * 5, ['zzz', 'f1c2', 'f1c3', 'f1c4', 'f1c5']):
+            with self.assertRaises(ValueError, msg=bad):
+                services.create_game('Игра', 'abc', 'game', bad)
 
-    def test_single_flight_has_plain_callsigns(self):
-        game = make_game(1)
+    def test_five_plain_callsigns(self):
+        game = make_game(FIVE)
         self.assertTrue(game.players.filter(callsign='Семь-Три').exists())
         self.assertEqual(game.players.count(), 5)
 
@@ -2604,7 +2584,7 @@ class MasterTests(TestCase):
         make_game()
         self.client.force_login(self.staff)
         self.client.post(reverse('ls:master_index'), {
-            'title': 'Ещё', 'code': 'test', 'content': 'game', 'flights': '1',
+            'title': 'Ещё', 'code': 'test', 'content': 'game', 'players': '5',
         })
         self.assertEqual(Game.objects.count(), 1)
 
@@ -2639,7 +2619,7 @@ class MasterTests(TestCase):
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
     def test_no_imp_marks_in_master_pages(self):
-        game = make_game(3, started_minutes_ago=3)
+        game = make_game(None, started_minutes_ago=3)
         self.assertFalse(game.players.filter(is_imp=True).exists())
         self.client.force_login(self.staff)
         player = first_player(game)
@@ -2649,13 +2629,13 @@ class MasterTests(TestCase):
         self.assertNotIn('ИМП', self.client.get(reverse('ls:post')).content.decode())
 
     def test_game_page_has_dark_block_and_archive_column(self):
-        game = make_game(2, started_minutes_ago=3)
+        game = make_game(TEN, started_minutes_ago=3)
         player = first_player(game)
         ArchiveOpen.objects.create(player=player, code='6060', via='code')
         self.client.force_login(self.staff)
         html = self.client.get(reverse('ls:master_game', args=[game.pk])).content.decode()
         self.assertIn('В темноту', html)
-        self.assertIn('Звено 2', html)
+        self.assertNotIn('Звено', html)
         self.assertIn('<th>Архив</th>', html)
         self.assertEqual(html.count('name="players"'), 10)
 
@@ -2706,16 +2686,12 @@ class MasterTests(TestCase):
         self.assertEqual((player.sync_nav, player.sync_move), (50, 0))
         self.assertEqual(player.cards, 1)
         self.assertTrue(FinaleEvent.objects.filter(text__contains='ошибочные допуски 1 → 2').exists())
-        # Уровней рации больше нет: прежняя правка «radio:±1» — непонятная команда, ничего не меняет.
-        response = self.client.post(url, {'op': 'radio:1', 'player': player.pk}, follow=True)
+        response = self.client.post(url, {'op': 'radio_grant', 'player': player.pk}, follow=True)
         self.assertContains(response, 'Непонятная команда')
-        player.refresh_from_db()
-        self.assertEqual(player.radio_level, 0)
-        self.assertFalse(player.radio_loans.exists())
 
     def test_cannot_touch_player_of_another_game(self):
         game = make_game()
-        other = services.create_game('Другая', 'OTHER', 'game', 1)
+        other = services.create_game('Другая', 'OTHER', 'game', FIVE)
         stranger = first_player(other)
         self.client.force_login(self.staff)
         response = self.client.post(reverse('ls:master_action', args=[game.pk]),
@@ -2731,10 +2707,9 @@ EXTRA_LOCKS = (30, 55, 75)
 def content_with_extras():
     """Контент с тремя доп. фрагментами на роль (как в контракте): 45 штук сверх основных 90."""
     data = load_yaml()
-    for flight in data['flights']:
-        for c in flight['characters']:
-            c['extras'] = [{'id': f'x{n}', 'text': f'Обрывок {c["id"]} номер {n}: запах краски.', 'not_before': nb}
-                           for n, nb in enumerate(EXTRA_LOCKS, start=1)]
+    for c in data['characters']:
+        c['extras'] = [{'id': f'x{n}', 'text': f'Обрывок {c["id"]} номер {n}: запах краски.', 'not_before': nb}
+                       for n, nb in enumerate(EXTRA_LOCKS, start=1)]
     return parse_content(data)
 
 
@@ -2769,46 +2744,15 @@ class ExtrasLoaderTests(SimpleTestCase):
         ]
         for extras in cases:
             data = load_yaml()
-            data['flights'][0]['characters'][0]['extras'] = extras
+            data['characters'][0]['extras'] = extras
             with self.assertRaises(ContentError, msg=extras):
                 parse_content(data)
 
     def test_extras_may_name_other_callsigns_and_gender_marks(self):
         data = load_yaml()
-        data['flights'][0]['characters'][0]['extras'] = [
+        data['characters'][0]['extras'] = [
             {'id': 'x1', 'text': '{Один-Один:Он|Она} слышит, как зовут Семь-Три.', 'not_before': 30}]
         self.assertEqual(len(parse_content(data).character('f1c1').extras), 1)
-
-    def test_dark_groups_follow_canon(self):
-        content = get_content('game')
-        self.assertEqual(len(content.dark_groups), 18)
-        self.assertEqual([g.at for g in content.dark_groups], list(range(25, 111, 5)))
-        self.assertLessEqual(content.dark_groups[-1].at + content.schedule.dark_window, 116)
-        counts = {}
-        for g in content.dark_groups:
-            self.assertEqual(len(g.callsigns), 5)
-            flights = [next(i for i, f in enumerate(content.flights) if cs in {c.callsign for c in f.characters})
-                       for cs in g.callsigns]
-            self.assertEqual(len(set(flights)), 3, g.no)                       # все три звена
-            self.assertLessEqual(max(flights.count(i) for i in range(3)), 2)
-            for cs in g.callsigns:
-                counts[cs] = counts.get(cs, 0) + 1
-        self.assertEqual(set(counts.values()), {6})
-        self.assertEqual(len(counts), 15)
-
-    def test_loader_rejects_bad_dark_groups(self):
-        data = load_yaml()
-        data['dark_groups'][1]['callsigns'] = data['dark_groups'][0]['callsigns']   # пересечение окон
-        with self.assertRaises(ContentError):
-            parse_content(data)
-        data = load_yaml()
-        data['dark_groups'] = data['dark_groups'][:-1]                               # неравное число уходов
-        with self.assertRaises(ContentError):
-            parse_content(data)
-        data = load_yaml()
-        data['dark_groups'][-1]['at'] = 118                                          # не вернутся до финала
-        with self.assertRaises(ContentError):
-            parse_content(data)
 
     def test_loader_rejects_late_memory_schedule(self):
         data = load_yaml()
@@ -2820,7 +2764,7 @@ class ExtrasLoaderTests(SimpleTestCase):
 class FragmentTests(ExtrasContentMixin, TestCase):
     def setUp(self):
         self.use_extras()
-        self.game = services.create_game('Все', 'ALL', 'game', 3)
+        self.game = services.create_game('Все', 'ALL', 'game')
 
     def sync_all(self, now=None):
         for player in self.game.players.all():
@@ -2843,7 +2787,9 @@ class FragmentTests(ExtrasContentMixin, TestCase):
             rows = list(player.fragments.filter(own=True).values_list('trigger', 'text'))
             self.assertEqual([t for t, _ in rows], [f'own:{t}' for t in
                                                     ('name', 'memory', 'link', 'body', 'death', 'arrival')])
-            self.assertEqual([x for _, x in rows], [render_gender(p.text, genders) for p in character.memory])
+            self.assertEqual([x for _, x in rows], [p.text for p in character.memory])      # хранится с метками
+            self.assertEqual([services.shown(x, genders) for _, x in rows],
+                             [render_gender(p.text, genders) for p in character.memory])
             self.assertEqual((player.cards, sum(player.sync_values().values())), (0, 0))
         self.assertFalse(Purchase.objects.exists())
         self.assertFalse(TaskAttempt.objects.exists())
@@ -2889,7 +2835,7 @@ class FragmentTests(ExtrasContentMixin, TestCase):
         self.assertFalse(FragmentDelivery.objects.filter(own=False).exclude(owner_id='').exists())
         later = now + timedelta(minutes=4)
         self.sync_all(later)
-        group = self.content.dark_group(1)
+        group = services.dark_schedule(self.game)[0]
         members = list(self.game.players.filter(callsign__in=group.callsigns))
         for player in members:
             foreign = list(player.fragments.filter(own=False).exclude(owner_id=''))
@@ -2901,13 +2847,13 @@ class FragmentTests(ExtrasContentMixin, TestCase):
         others = self.game.players.exclude(pk__in=[p.pk for p in members])
         self.assertFalse(FragmentDelivery.objects.filter(player__in=others, own=False).exclude(owner_id='').exists())
         self.sync_all(later)                                # повтор ничего не добавляет
-        self.assertEqual(FragmentDelivery.objects.filter(own=False).exclude(owner_id='').count(), 5)
+        self.assertEqual(FragmentDelivery.objects.filter(own=False).exclude(owner_id='').count(), len(members))
 
     def test_send_dark_group_twice_records_call_once(self):
         at_minute(self.game, 25)
         first = services.send_dark_group(self.game, 1)
         self.assertTrue(first.ok)
-        group = self.content.dark_group(1)
+        group = services.dark_schedule(self.game)[0]
         prefix = 'Группа 1 в темноте: '
         self.assertTrue(first.message.startswith(prefix) and first.message.endswith('.'), first.message)
         self.assertEqual(set(first.message[len(prefix):-1].split(', ')), set(group.callsigns))
@@ -2923,7 +2869,8 @@ class FragmentTests(ExtrasContentMixin, TestCase):
     def test_full_game_foreign_supply_has_reserve_and_no_duplicates(self):
         at_minute(self.game, 119)
         now = timezone.now()
-        for group in self.content.dark_groups:
+        groups = services.dark_schedule(self.game)
+        for group in groups:
             self.assertTrue(services.send_dark_group(self.game, group.no,
                                                      now=now - timedelta(minutes=119 - group.at)).ok)
         self.sync_all(now)
@@ -2933,7 +2880,8 @@ class FragmentTests(ExtrasContentMixin, TestCase):
         callsigns = {c.callsign for c in self.content.characters}
         for player in self.game.players.all():
             foreign = list(player.fragments.filter(own=False).exclude(owner_id=''))
-            self.assertEqual(len(foreign), 6 + 2, player.callsign)               # шесть возвратов и две помехи
+            exits = sum(player.callsign in g.callsigns for g in groups)
+            self.assertEqual(len(foreign), exits + 2, player.callsign)           # возвраты и две помехи
             ids = [f.fragment_id for f in foreign]
             self.assertEqual(len(ids), len(set(ids)))
             for f in foreign:
@@ -2944,13 +2892,13 @@ class FragmentTests(ExtrasContentMixin, TestCase):
             self.assertGreaterEqual(pool - len(foreign), 30)                       # запас
 
     def test_extract_card_pulls_foreign_without_repeats_and_keeps_card_when_empty(self):
-        game = services.create_game('Одно', 'ONE', 'game', 1)
+        game = services.create_game('Одно', 'ONE', 'game', FIVE)
         at_minute(game, 100)
         player = first_player(game)
         player.cards = 20
         player.save()
         seen = set()
-        for _ in range(12):                                 # 4 соседа по звену × 3 обрывка
+        for _ in range(12):                                 # 4 других роли состава × 3 обрывка
             outcome = services.buy(player, 'extract')
             self.assertTrue(outcome.ok)
             self.assertEqual(outcome.message, services.LEAK_MESSAGE)
@@ -2962,21 +2910,19 @@ class FragmentTests(ExtrasContentMixin, TestCase):
         self.assertEqual(player.cards, 8)
 
     def test_foreign_only_from_players_of_this_game(self):
-        game = services.create_game('Одно', 'ONE', 'game', 1)
+        game = services.create_game('Одно', 'ONE', 'game', FIVE)
         at_minute(game, 95)
-        own_flight = {c.id for c in self.content.flights[0].characters}
         for player in game.players.all():
             services.sync_fragments(player)
             for f in player.fragments.filter(own=False).exclude(owner_id=''):
-                self.assertIn(f.owner_id, own_flight)
+                self.assertIn(f.owner_id, set(FIVE))
 
     def test_no_extras_in_content_is_not_an_error(self):
         data = load_yaml()
-        for flight in data['flights']:
-            for c in flight['characters']:
-                c.pop('extras', None)
+        for c in data['characters']:
+            c.pop('extras', None)
         self.content = parse_content(data)
-        game = services.create_game('Пусто', 'EMPTY', 'game', 1)
+        game = services.create_game('Пусто', 'EMPTY', 'game', FIVE)
         at_minute(game, 100)
         player = first_player(game)
         services.sync_fragments(player)
@@ -3157,7 +3103,7 @@ class FinaleEngineTests(SimpleTestCase):
 
 class FinaleFlowTests(TestCase):
     def setUp(self):
-        self.game = services.create_game('Финал', 'FIN', 'game', 3)
+        self.game = services.create_game('Финал', 'FIN', 'game')
         at_minute(self.game, 120)
         self.staff = get_user_model().objects.create_user('master', password='x', is_staff=True)
         self.master = self.client_class()
@@ -3170,8 +3116,12 @@ class FinaleFlowTests(TestCase):
         return services.finale_of(self.game)
 
     def phase(self, to):
-        fin = self.finale()
-        return self.master.post(self.murl, {'op': to, 'expect': fin.phase})
+        """Мастер ведёт финал кнопкой «Дальше» до шага `to` (по одному шагу)."""
+        response = None
+        while self.finale().phase != to:
+            fin = self.finale()
+            response = self.master.post(self.murl, {'op': services.next_step(fin.phase), 'expect': fin.phase})
+        return response
 
     def as_player(self, player):
         client = self.client_class()
@@ -3195,7 +3145,7 @@ class FinaleFlowTests(TestCase):
         client.post(reverse('ls:finale'), {'op': 'declare', 'action': 'station', 'phase': 'open', 'revision': 1})
         self.assertFalse(FinaleClaim.objects.exists())
         self.assertEqual(client.get(reverse('ls:post')).status_code, 200)
-        self.assertEqual(client.get(reverse('ls:finale_state')).json(), {'phase': 'closed', 'revision': 0})
+        self.assertEqual(client.get(reverse('ls:finale_state')).json(), {'phase': 'closed', 'revision': 0, 'systems': []})
 
     def test_open_intercepts_regular_actions_for_every_player(self):
         self.phase('open')
@@ -3226,7 +3176,7 @@ class FinaleFlowTests(TestCase):
         self.assertEqual((claim.action, claim.target_id), ('board', self.b.pk))
 
     def test_targets_must_belong_to_same_game(self):
-        other = services.create_game('Чужая', 'OTHER', 'game', 1)
+        other = services.create_game('Чужая', 'OTHER', 'game', FIVE)
         stranger = first_player(other)
         self.phase('open')
         client = self.as_player(self.a)
@@ -3368,8 +3318,10 @@ class FinaleFlowTests(TestCase):
         html_b = cb.get(reverse('ls:finale')).content.decode()
         self.assertIn('Ваш позывной не назван.', html_b)
         self.assertNotIn(self.a.callsign + ': ', html_b)
-        self.assertNotIn('Пуск по борту', html_b.split('<h2>Пределы</h2>')[0].split('Сбой системы свой–чужой</h2>')[1])
-        self.assertEqual(set(cb.get(reverse('ls:finale_state')).json()), {'phase', 'revision'})
+        self.assertNotIn('Пуск по борту', html_b.split('<h2>Пределы</h2>')[0].split('Сбой системы свой–чужой · ')[1])
+        state = cb.get(reverse('ls:finale_state')).json()
+        self.assertEqual(set(state), {'phase', 'revision', 'systems'})
+        self.assertNotIn(self.a.callsign, json.dumps(state, ensure_ascii=False))
         self.assertRedirects(cb.get(reverse('ls:post')), reverse('ls:finale'))
 
     def test_master_rights_and_game_binding(self):
@@ -3378,7 +3330,7 @@ class FinaleFlowTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response['Location'].startswith('/admin/login/'))
         self.assertEqual(self.finale().phase, 'closed')
-        other = services.create_game('Чужая', 'OTHER', 'game', 1)
+        other = services.create_game('Чужая', 'OTHER', 'game', FIVE)
         stranger = first_player(other)
         response = self.master.post(self.murl, {'op': 'grant_evade', 'player': stranger.pk})
         self.assertEqual(response.status_code, 404)
@@ -3410,17 +3362,10 @@ class FinaleFlowTests(TestCase):
         self.assertIn('Пуск по станции', html)
         self.assertIn('Семь-Три: Пуск по станции', html)
 
-    def test_radio_grant_to_all_creates_free_requests_only(self):
-        self.master.post(self.murl, {'op': 'grant_channel'})               # прежней выдачи канала нет
-        self.assertFalse(RadioLoan.objects.exists())
-        self.master.post(self.murl, {'op': 'radio_grant_all'})
-        count = self.game.players.count()
-        self.assertEqual(RadioLoan.objects.filter(player__game=self.game, status='pending', paid=False).count(),
-                         count)
-        self.assertFalse(RadioLoan.objects.filter(status='issued').exists())
-        self.assertEqual(set(self.game.players.values_list('radio_level', flat=True)), {0})
-        self.master.post(self.murl, {'op': 'radio_grant', 'player': self.a.pk})     # повтор не плодит
-        self.assertEqual(RadioLoan.objects.count(), count)
+    def test_old_grant_ops_are_unknown(self):
+        for op in ('grant_channel', 'radio_grant_all', 'radio_grant'):
+            response = self.master.post(self.murl, {'op': op, 'player': self.a.pk}, follow=True)
+            self.assertContains(response, 'Непонятная команда')
 
 
 # --- Проход 3: закрытые действия, расписание, предел, «Контур», огонь, справка -------------
@@ -3453,25 +3398,24 @@ class ClosedActionsTests(TestCase):
         self.assertEqual((self.player.cards, self.player.sync_nav), (5, 50))
         self.assertFalse(TaskAttempt.objects.exists())
         self.assertFalse(Purchase.objects.exists())
-        self.assertFalse(RadioLoan.objects.exists())
         self.assertFalse(self.player.archive_opens.exists())
         self.token.refresh_from_db()
         self.assertIsNone(self.token.used_by_id)
 
     def test_services_refuse_in_finale(self):
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         self.assertIsNone(services.record_attempt(self.player, 'nav', True, 1))
         self.assertIsNone(services.apply_deviation(self.player, 'nav'))
-        self.assertIn('Ручной режим', services.buy(self.player, 'radio').message)
+        self.assertIn('Ручной режим', services.buy(self.player, 'extract').message)
         self.assertIn('Ручной режим', services.redeem_codes(self.player, '5151 6060')[0].message)
         self.assert_nothing_changed()
 
     def test_direct_posts_in_finale_change_nothing(self):
         login(self.client, self.game, self.player)
         self.client.get(reverse('ls:model', args=['nav']))                # задача выдана до открытия
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         for name, args, data in (('ls:model', ['nav'], {'answer': 'A1'}), ('ls:model', ['nav'], {'action': 'refuse'}),
-                                 ('ls:cards', [], {'kind': 'radio'}), ('ls:codes', [], {'codes': '5151'})):
+                                 ('ls:cards', [], {'kind': 'extract'}), ('ls:codes', [], {'codes': '5151'})):
             response = self.client.post(reverse(name, args=args), data)
             self.assertRedirects(response, reverse('ls:finale'), msg_prefix=name)
         self.assert_nothing_changed()
@@ -3484,7 +3428,7 @@ class ClosedActionsTests(TestCase):
         self.player.refresh_from_db()
         self.assertIsNone(services.record_attempt(self.player, 'nav', True, 1))
         self.assertIsNone(services.apply_deviation(self.player, 'nav'))
-        self.assertIn('Ожидание сеанса', services.buy(self.player, 'radio').message)
+        self.assertIn('Ожидание сеанса', services.buy(self.player, 'extract').message)
         self.assertIn('Ожидание сеанса', services.redeem_codes(self.player, '5151')[0].message)
         self.assert_nothing_changed()
         services.sync_fragments(self.player)
@@ -3503,7 +3447,7 @@ class ClosedActionsTests(TestCase):
         for data in ({'answer': 'A1'}, {'action': 'refuse'}):
             self.client.post(reverse('ls:model', args=['nav']), data)
         self.client.post(reverse('ls:codes'), {'codes': '5151'})
-        self.client.post(reverse('ls:cards'), {'kind': 'radio'})
+        self.client.post(reverse('ls:cards'), {'kind': 'extract'})
         self.assert_nothing_changed()
 
     def test_post_state_has_no_texts(self):
@@ -3512,46 +3456,6 @@ class ClosedActionsTests(TestCase):
         self.assertEqual(set(state), {'phase', 'revision', 'dark_id', 'in_dark', 'unseen', 'started'})
         self.assertEqual(state['phase'], 'closed')
         self.assertTrue(state['started'])
-
-
-class DarkScheduleLoaderTests(SimpleTestCase):
-    def groups(self, data):
-        return data['dark_groups']
-
-    def assert_rejected(self, data, msg):
-        with self.assertRaises(ContentError, msg=msg):
-            parse_content(data)
-
-    def test_canon_passes_all_checks(self):
-        content = get_content('game')
-        window = content.schedule.dark_window
-        groups = content.dark_groups
-        for i in range(len(groups) - 2):
-            self.assertGreaterEqual(groups[i + 2].at, groups[i].at + window)
-
-    def test_three_groups_at_once_rejected(self):
-        data = load_yaml()
-        g = self.groups(data)
-        # Сдвиг 3-й группы на 28: она пересекается и с 1-й (25–31), и со 2-й (30–36).
-        g[2]['at'] = 29
-        g[1]['at'] = 27
-        self.assert_rejected(data, 'три окна сразу')
-
-    def test_group_from_two_flights_or_three_from_one_rejected(self):
-        content = get_content('game')
-        f1 = [c.callsign for c in content.flights[0].characters]
-        f2 = [c.callsign for c in content.flights[1].characters]
-        data = load_yaml()
-        self.groups(data)[0]['callsigns'] = f1[:3] + f2[:2]
-        self.assert_rejected(data, 'три из одного звена')
-        data = load_yaml()
-        self.groups(data)[0]['callsigns'] = f1[:2] + f2[:3]
-        self.assert_rejected(data, 'только два звена')
-
-    def test_wrong_entry_count_rejected(self):
-        data = load_yaml()
-        self.groups(data).append({'at': 112, 'callsigns': self.groups(data)[0]['callsigns']})
-        self.assert_rejected(data, 'семь уходов')
 
 
 class StageCapContextTests(TestCase):
@@ -3702,8 +3606,8 @@ class HelpTests(TestCase):
     def test_help_has_no_finale_spoilers_until_own_game_opens(self):
         if not template_exists('ls/help.html'):
             self.skipTest('шаблон ls/help.html ещё не готов (UX)')
-        other = services.create_game('Чужая', 'OTHER', 'game', 1)
-        services.finale_transition(other, 'closed', 'open')                # чужой финал не в счёт
+        other = services.create_game('Чужая', 'OTHER', 'game', FIVE)
+        finale_to(other, 'open')                # чужой финал не в счёт
         login(self.client, self.game, self.player)
         response = self.client.get(reverse('ls:help'))
         self.assertEqual(response.context['player'], self.player)
@@ -3711,7 +3615,7 @@ class HelpTests(TestCase):
         body = main_html(response).casefold()
         for word in self.SPOILERS:
             self.assertNotIn(word, body, word)
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         response = self.client.get(reverse('ls:help'))
         self.assertTrue(response.context['help_finale_open'])
         self.assertEqual(response.context['finale_phase'], 'open')

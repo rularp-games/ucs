@@ -11,9 +11,9 @@ from django.utils.html import escape
 
 from . import services
 from .loader import get_content, render_gender
-from .models import (ArchiveOpen, Finale, FinaleEvent, FragmentDelivery, Game, Player, Purchase, RadioLoan,
+from .models import (ArchiveOpen, Finale, FinaleEvent, FragmentDelivery, Game, Player, Purchase,
                      TaskAttempt)
-from .tests import at_minute
+from .tests import FIVE, at_minute
 
 TEMPLATES = Path(__file__).resolve().parent / 'templates' / 'ls'
 NEW_TEMPLATES = ('master_materials.html', 'master_role.html', 'master_player.html')
@@ -21,8 +21,8 @@ NEW_TEMPLATES = ('master_materials.html', 'master_role.html', 'master_player.htm
 
 class MaterialsBase(TestCase):
     def setUp(self):
-        self.game = services.create_game('Материалы', 'MAT-1', 'game', 3)
-        self.other = services.create_game('Другая', 'MAT-2', 'game', 1)
+        self.game = services.create_game('Материалы', 'MAT-1', 'game')
+        self.other = services.create_game('Другая', 'MAT-2', 'game', FIVE)
         self.content = get_content('game')
         self.staff = get_user_model().objects.create_user('master', password='x', is_staff=True)
         self.player = self.game.players.get(callsign='Один-Один')
@@ -85,7 +85,7 @@ class ContentTests(MaterialsBase):
         self.assertEqual(len(response.context['rows']), 15)
         self.assertEqual(response.context['missing'], [])
         html = response.content.decode()
-        for p in self.game.players.select_related('flight'):
+        for p in self.game.players.all():
             character = self.content.character(p.character_id)
             self.assertIn(p.callsign, html)
             self.assertIn(escape(character.names[p.gender]), html)
@@ -151,7 +151,6 @@ class ReadOnlyTests(MaterialsBase):
             'attempts': TaskAttempt.objects.filter(player__game=self.game).count(),
             'events': FinaleEvent.objects.filter(game=self.game).count(),
             'finales': list(Finale.objects.filter(game=self.game).values_list('phase', 'revision')),
-            'radio': RadioLoan.objects.filter(player__game=self.game).count(),
             'clock': (game.started_at, game.clock_offset_seconds, game.paused_at),
             'players': list(Player.objects.filter(game=self.game).order_by('pk')
                             .values_list('pk', 'tasks', 'cards', 'gender', 'sync_nav', 'sync_fire')),
@@ -193,13 +192,13 @@ class ReceivedTests(MaterialsBase):
 
         self.as_staff()
         html = self.client.get(reverse('ls:master_player', args=[self.game.pk, self.player.pk])).content.decode()
-        self.assertIn(escape(foreign.text), html)
+        self.assertIn(self.shown(foreign.text), html)
         self.assertIn(f'{owner.callsign} · обрывок', html)
         self.assertIn(f'«Буфер {foreign.source}»', html)
         self.assertIn('не просмотрен', html)
         for d in self.player.fragments.filter(own=True):
-            self.assertIn(escape(d.text), html)
-        self.assertIn(escape(dossier.payload), html)
+            self.assertIn(self.shown(d.text), html)
+        self.assertIn(self.shown(dossier.payload), html)
         self.assertIn(f'на самом деле {case_owner.callsign}', html)
 
         # Игрок открыл журнал — у мастера появилась отметка просмотра.
@@ -244,7 +243,7 @@ class LinksAndLeaksTests(MaterialsBase):
         at_minute(self.game, 20)
         future = self.shown(self.content.character('f1c1').memory_pack('arrival').text)
         self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
-        for name in ('post', 'known', 'help', 'radio', 'login'):
+        for name in ('post', 'known', 'help', 'login'):
             html = self.client.get(reverse(f'ls:{name}'), follow=True).content.decode()
             self.assertNotIn('/materials/', html, name)
             self.assertNotIn('/role/', html, name)

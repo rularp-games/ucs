@@ -61,11 +61,24 @@ program:
   text: "Основания допуска к переучиванию: личный добровольный переход; решение другого лица спасти человека; ограниченное согласие на тест; передача учреждением без согласия; ошибка в документах. При оформлении допуска основания считаются равнозначными."
   not_before: 70
   free: true
-flights:
-- name: Звено 1
-  characters:
+# Состав от 5 до 15 игроков: при N берутся первые N ролей этого списка; мастер может поправить набор.
+# Первые пять — все пять оснований попадания и пара Один-Один / Пять-Один; дальше каждая следующая
+# роль, если есть незамкнутая основная пара, замыкает её (канон: game-design.md, «Состав игры»).
+roster_priority: [Один-Один, Пять-Один, Семь-Три, Два-Два, Восемь-Три, Два-Семь, Шесть-Пять, Девять-Один,
+  Три-Три, Ноль-Семь, Четыре-Ноль, Восемь-Восемь, Девять-Девять, Шесть-Ноль, Один-Четыре]
+# Основные пары: расписание темноты сводит их не меньше двух раз — в первой и во второй половине
+# (канон: game-design.md, «Расписание окон»). Пара учитывается, только если в игре обе роли.
+main_pairs:
+- [Один-Один, Пять-Один]
+- [Семь-Три, Два-Семь]
+- [Два-Два, Шесть-Пять]
+- [Девять-Один, Восемь-Три]
+- [Три-Три, Ноль-Семь]
+- [Четыре-Ноль, Восемь-Восемь]
+characters:
   - id: f1c1
     callsign: Один-Один
+    situation: voluntary
     symbol: circle
     gender: f
     names:
@@ -112,6 +125,7 @@ flights:
       not_before: 75
   - id: f1c2
     callsign: Семь-Три
+    situation: assigned
     symbol: square
     gender: m
     names:
@@ -158,6 +172,7 @@ flights:
       not_before: 75
   - id: f1c3
     callsign: Два-Два
+    situation: test
     symbol: triangle
     gender: f
     names:
@@ -204,6 +219,7 @@ flights:
       not_before: 75
   - id: f1c4
     callsign: Девять-Один
+    situation: rescue
     symbol: star
     gender: m
     names:
@@ -250,6 +266,7 @@ flights:
       not_before: 75
   - id: f1c5
     callsign: Четыре-Ноль
+    situation: error
     symbol: cross
     gender: m
     names:
@@ -294,10 +311,9 @@ flights:
     - id: x3
       text: "В шторм прибор срывает с мачты, и три дня сводки идут по небу и по памяти, без поправок. Их принимают без вопросов; в отчёте они числятся точными."
       not_before: 75
-- name: Звено 2
-  characters:
   - id: f2c1
     callsign: Три-Три
+    situation: voluntary
     symbol: square
     gender: m
     names:
@@ -344,6 +360,7 @@ flights:
       not_before: 75
   - id: f2c2
     callsign: Шесть-Пять
+    situation: test
     symbol: circle
     gender: m
     names:
@@ -390,6 +407,7 @@ flights:
       not_before: 75
   - id: f2c3
     callsign: Восемь-Восемь
+    situation: error
     symbol: triangle
     gender: f
     names:
@@ -436,6 +454,7 @@ flights:
       not_before: 75
   - id: f2c4
     callsign: Ноль-Семь
+    situation: assigned
     symbol: cross
     gender: m
     names:
@@ -482,6 +501,7 @@ flights:
       not_before: 75
   - id: f2c5
     callsign: Пять-Один
+    situation: rescue
     symbol: star
     gender: f
     names:
@@ -526,10 +546,9 @@ flights:
     - id: x3
       text: "Мать предлагает пристроить мультфильм через знакомых в институте, и он выходит на экраны раньше работ однокурсников. На премьере все хвалят; никто не спрашивает, как он туда попал."
       not_before: 75
-- name: Звено 3
-  characters:
   - id: f3c1
     callsign: Девять-Девять
+    situation: voluntary
     symbol: star
     gender: m
     names:
@@ -576,6 +595,7 @@ flights:
       not_before: 75
   - id: f3c2
     callsign: Два-Семь
+    situation: assigned
     symbol: circle
     gender: f
     names:
@@ -622,6 +642,7 @@ flights:
       not_before: 75
   - id: f3c3
     callsign: Шесть-Ноль
+    situation: rescue
     symbol: square
     gender: m
     names:
@@ -668,6 +689,7 @@ flights:
       not_before: 75
   - id: f3c4
     callsign: Один-Четыре
+    situation: test
     symbol: triangle
     gender: f
     names:
@@ -714,6 +736,7 @@ flights:
       not_before: 75
   - id: f3c5
     callsign: Восемь-Три
+    situation: error
     symbol: cross
     gender: m
     names:
@@ -768,25 +791,6 @@ schedule:
   game_end: 125
   debrief_end: 145
 # 18 групп по 5, каждому 6 уходов; расписание окон из game-design.md
-dark_groups:
-- {at: 25, callsigns: [Четыре-Ноль, Один-Четыре, Восемь-Восемь, Три-Три, Два-Два]}
-- {at: 30, callsigns: [Один-Один, Семь-Три, Два-Семь, Пять-Один, Девять-Девять]}
-- {at: 35, callsigns: [Девять-Один, Шесть-Ноль, Восемь-Три, Три-Три, Ноль-Семь]}
-- {at: 40, callsigns: [Один-Четыре, Восемь-Восемь, Два-Два, Шесть-Пять, Четыре-Ноль]}
-- {at: 45, callsigns: [Девять-Один, Ноль-Семь, Девять-Девять, Два-Семь, Три-Три]}
-- {at: 50, callsigns: [Один-Один, Шесть-Ноль, Шесть-Пять, Семь-Три, Пять-Один]}
-- {at: 55, callsigns: [Ноль-Семь, Два-Два, Четыре-Ноль, Девять-Девять, Восемь-Три]}
-- {at: 60, callsigns: [Шесть-Ноль, Восемь-Восемь, Шесть-Пять, Один-Четыре, Один-Один]}
-- {at: 65, callsigns: [Пять-Один, Девять-Один, Семь-Три, Восемь-Три, Девять-Девять]}
-- {at: 70, callsigns: [Восемь-Восемь, Четыре-Ноль, Один-Четыре, Шесть-Ноль, Один-Один]}
-- {at: 75, callsigns: [Пять-Один, Семь-Три, Шесть-Пять, Два-Семь, Два-Два]}
-- {at: 80, callsigns: [Один-Четыре, Ноль-Семь, Три-Три, Девять-Один, Шесть-Ноль]}
-- {at: 85, callsigns: [Четыре-Ноль, Восемь-Три, Восемь-Восемь, Два-Семь, Семь-Три]}
-- {at: 90, callsigns: [Девять-Один, Девять-Девять, Пять-Один, Три-Три, Два-Два]}
-- {at: 95, callsigns: [Семь-Три, Один-Четыре, Один-Один, Два-Семь, Шесть-Пять]}
-- {at: 100, callsigns: [Восемь-Три, Девять-Девять, Три-Три, Четыре-Ноль, Ноль-Семь]}
-- {at: 105, callsigns: [Восемь-Восемь, Два-Два, Два-Семь, Шесть-Ноль, Шесть-Пять]}
-- {at: 110, callsigns: [Девять-Один, Пять-Один, Восемь-Три, Один-Один, Ноль-Семь]}
 archive:
 - code: '6060'
   title: Основание

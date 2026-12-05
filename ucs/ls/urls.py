@@ -18,7 +18,6 @@ urlpatterns = [
     path('post/finale/', views.finale, name='finale'),
     path('post/finale/state/', views.finale_state, name='finale_state'),
     path('post/live/', live.player_state, name='live_state'),
-    path('radio/', views.radio, name='radio'),
     path('master/', views.master_index, name='master_index'),
     path('master/help/', views.master_help, name='master_help'),
     path('master/<int:game_id>/', views.master_game, name='master_game'),

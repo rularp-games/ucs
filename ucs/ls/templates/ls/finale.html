@@ -30,13 +30,52 @@
   .rules-box[open] summary::after { content: '−'; }
   .rules { font-size: 15px; margin: 8px 0 0; padding-left: 20px; }
   .rules li { margin: 6px 0; }
+  .systems .head { font: 600 12px ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+  .syslog { list-style: none; margin: 6px 0 0; padding: 0; font: 15px ui-monospace, Menlo, Consolas, monospace; }
+  .syslog li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .syslog li:last-child { border-bottom: 0; }
+  .syslog .k { flex: 1 1 200px; color: var(--dim); }
+  .syslog .v { flex: 1 1 220px; }
+  .syslog li.ok .v { color: var(--ok); }
+  .syslog li.warn .v { color: #e5cf8f; }
+  .syslog li.bad .v { color: var(--warn-ink); font-weight: 600; }
+  .syslog li.idle .v { color: var(--dim); }
+  .step h3 { font: 600 15px ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 10px; color: var(--accent); }
+  .step .line { margin: 0 0 6px; font: 17px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  .step.lost h3 { color: var(--warn-ink); }
+  .channel { border-color: #b39a58; background: #221c14; font-size: 18px; font-weight: 600; color: #e5cf8f; }
   @media (max-width: 600px) {
     .savebar button { flex: 1 1 100%; }
   }
 {% endblock %}
 {% block content %}
-<h2>Сбой системы свой–чужой</h2>
-<p class="mono dim" style="margin-top:0">Оружие активировано. Ручное подтверждение доступно каждому борту.</p>
+<h2>Сбой системы свой–чужой · <span id="step-title">{{ step_title }}</span></h2>
+
+<div class="panel systems" id="systems">
+  <div class="head">Состояние систем</div>
+  <ul class="syslog" id="syslog" aria-live="polite">
+    {% for r in systems %}<li class="{{ r.level }}" data-key="{{ r.key }}"><span class="k">{{ r.title }}</span><span class="v">{{ r.status }}</span></li>{% endfor %}
+  </ul>
+</div>
+
+{# Шаги до выбора — в разметке все три, виден текущий: их смена не перезагружает страницу. #}
+<section class="panel step" data-step="brief"{% if finale.phase != 'brief' %} hidden{% endif %}>
+  <h3>Техническая справка</h3>
+  <p class="line">{{ tech_note }}</p>
+  <p class="dim" style="margin:8px 0 0">Работы закрыты. Ждите следующего шага.</p>
+</section>
+<section class="panel step" data-step="task"{% if finale.phase != 'task' %} hidden{% endif %}>
+  <h3>Получена боевая задача</h3>
+  {% for line in task_lines %}<p class="line">{{ line }}</p>{% endfor %}
+</section>
+<section class="panel step lost" data-step="lost open locked"{% if finale.phase != 'lost' and finale.phase != 'open' and finale.phase != 'locked' %} hidden{% endif %}>
+  <h3>Потеряно соединение со спутниками</h3>
+  {% for line in lost_lines %}<p class="line">{{ line }}</p>{% endfor %}
+</section>
+<div class="panel channel" data-step="lost open locked" role="status"{% if finale.phase != 'lost' and finale.phase != 'open' and finale.phase != 'locked' %} hidden{% endif %}>{{ channel_note }}</div>
+<section class="panel step" data-step="lost"{% if finale.phase != 'lost' %} hidden{% endif %}>
+  <p class="dim" style="margin:0">Выбор действия откроется на следующем шаге. Можно говорить с другими экипажами вслух.</p>
+</section>
 
 {% if finale.phase == 'open' %}
 <div class="panel claim-now">
@@ -121,8 +160,9 @@
     <li>Отказ не убивает и не выключает корпус. Приказ остаётся.</li>
     <li>Курс от станции действует только в этом окне; от пуска другого борта он не защищает.</li>
     <li>Уклонение — вместо пуска: гасит ровно один пуск другого борта по вам в этом окне; два и больше уничтожают. Доступно при Движении и Питании от {{ evade_sync }}% или по допуску. Уход из сети навсегда невозможен.</li>
-    <li>Внешнюю сеть не взломать, сознание не скопировать и не перенести, на Землю ничего не передать: рация связывает только борта. Говорить вслух можно всем, рация для этого не нужна.</li>
+    <li>Внешнюю сеть не взломать, сознание не скопировать и не перенести, на Землю ничего не передать: межбортовой канал связывает только борта. Говорить вслух можно всем, без устройств.</li>
   </ul>
+  <p class="dim" style="margin:8px 0 0">Техническая справка: {{ tech_note }}</p>
 </details>
 {% endblock %}
 {% block script %}
@@ -158,12 +198,43 @@
 {% endif %}
 <script>
 (function () {
-  // Своевременное переключение фаз: лёгкий опрос фазы и ревизии, без заявок.
-  var known = '{{ finale.phase }}:{% localize off %}{{ finale.revision }}{% endlocalize %}';
+  // Автообновление: журнал «Состояние систем» обновляется на месте; шаги до выбора (справка, задача,
+  // потеря соединения) переключаются без перезагрузки; выбор, фиксация и исход — перезагрузкой страницы.
+  var phase = '{{ finale.phase }}';
+  var known = phase + ':{% localize off %}{{ finale.revision }}{% endlocalize %}';
+  var PRE = ['brief', 'task', 'lost'];
+  var TITLES = {brief: 'техническая справка', task: 'боевая задача', lost: 'потеряно соединение'};
+  var log = document.getElementById('syslog');
+  function systems(rows) {
+    if (!rows || !rows.length) return;
+    var frag = document.createDocumentFragment();
+    rows.forEach(function (r) {
+      var li = document.createElement('li');
+      li.className = r.level; li.dataset.key = r.key;
+      var k = document.createElement('span'); k.className = 'k'; k.textContent = r.title;
+      var v = document.createElement('span'); v.className = 'v'; v.textContent = r.status;
+      li.appendChild(k); li.appendChild(v); frag.appendChild(li);
+    });
+    log.textContent = ''; log.appendChild(frag);
+  }
+  function show(step) {
+    document.querySelectorAll('[data-step]').forEach(function (el) {
+      el.hidden = el.dataset.step.split(' ').indexOf(step) < 0;
+    });
+    document.getElementById('step-title').textContent = TITLES[step] || '';
+  }
   setInterval(function () {
     if (document.hidden) return;
     fetch('{% url "ls:finale_state" %}', {credentials: 'same-origin'}).then(function (r) { return r.json(); })
-      .then(function (s) { if (s.phase + ':' + s.revision !== known) location.reload(); });
+      .then(function (s) {
+        var now = s.phase + ':' + s.revision;
+        if (now !== known) {
+          if (PRE.indexOf(phase) >= 0 && PRE.indexOf(s.phase) >= 0) {
+            phase = s.phase; known = now; show(s.phase);
+          } else { location.reload(); return; }
+        }
+        systems(s.systems);
+      });
   }, 4000);
 })();
 </script>

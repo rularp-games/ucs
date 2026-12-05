@@ -1,5 +1,5 @@
-"""Игровая логика поверх Django-моделей: создание игры, вызовы в темноту, коды архива, ошибочные допуски,
-физические рации, отказы.
+"""Игровая логика поверх Django-моделей: создание игры и состав, расписание и вызовы в темноту, коды
+архива, ошибочные допуски, отказы, финал по шагам.
 
 Правила синхронизации и генераторы задач — в `engine.py` (без базы). Здесь они
 применяются к игроку и записываются в базу. Функции возвращают сообщения для
@@ -16,10 +16,10 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import engine
-from .loader import DOSSIER_PART_TITLES, get_content, render_gender
-from .models import (RADIO_ACTIVE, ArchiveOpen, DarkEntry, Finale, FinaleClaim, FinaleEvent, Flight,
-                     FragmentDelivery, Game, Player, Purchase, RadioLoan, TaskAttempt)
+from . import engine, schedule
+from .loader import DOSSIER_PART_TITLES, ROSTER_MIN, ContentError, get_content, render_gender
+from .models import (ArchiveOpen, DarkEntry, Finale, FinaleClaim, FinaleEvent, FragmentDelivery, Game, Player,
+                     Purchase, TaskAttempt)
 
 WRONG_CODES_LIMIT = 5                      # неверных кодов подряд до блокировки поля
 CODES_BLOCK = timedelta(minutes=2)
@@ -46,38 +46,128 @@ class Outcome:
         return self.level == LEVEL_OK
 
 
-# --- Создание игры ----------------------------------------------------------
+# --- Создание игры, состав и пол ---------------------------------------------
+#
+# Состав — от 5 до 15 ролей контента. По умолчанию берутся первые N ролей порядка состава
+# (`roster_priority` в YAML); мастер может набрать роли вручную. Расписание темноты строится под
+# фактический состав при создании игры и заново при смене состава до старта (`schedule.build`).
+
+def roster_ids(content, roster=None) -> tuple[str, ...]:
+    """Id ролей состава в порядке контента. `roster`: `None` — все роли, число — первые роли порядка
+    состава, набор id — ровно эти роли. Неверный состав — `ValueError` с текстом для мастера."""
+    total = len(content.characters)
+    if roster is None:
+        return tuple(c.id for c in content.characters)
+    if isinstance(roster, int):
+        if not ROSTER_MIN <= roster <= total:
+            raise ValueError(f'Игроков должно быть от {ROSTER_MIN} до {total}.')
+        ids = content.default_roster(roster)
+    else:
+        ids = [str(x) for x in roster]
+        known = {c.id for c in content.characters}
+        if any(x not in known for x in ids) or len(set(ids)) != len(ids):
+            raise ValueError('В составе неизвестная или повторённая роль.')
+        if not ROSTER_MIN <= len(ids) <= total:
+            raise ValueError(f'Отмечено ролей: {len(ids)}. Нужно от {ROSTER_MIN} до {total}.')
+    return tuple(c.id for c in content.ordered(ids))
+
+
+def _add_player(game: Game, content, character) -> Player:
+    return Player.objects.create(game=game, position=content.characters.index(character),
+                                 callsign=character.callsign, symbol=character.symbol,
+                                 character_id=character.id, gender=character.gender)
+
 
 @transaction.atomic
-def create_game(title: str, code: str, content_name: str, flights_count: int) -> Game:
-    """Игра со звеньями и игроками из контента: первые `flights_count` звеньев."""
+def create_game(title: str, code: str, content_name: str = 'game', roster=None, seed: int | None = None) -> Game:
+    """Игра с составом `roster` (см. `roster_ids`) и расписанием темноты под него.
+
+    `seed` — зерно расписания; без него берётся случайное и сохраняется в игре."""
     content = get_content(content_name)
-    if not 1 <= flights_count <= len(content.flights):
-        raise ValueError(f'звеньев должно быть от 1 до {len(content.flights)}')
-    game = Game.objects.create(title=title, code=code, content_name=content_name)
-    for flight_def in content.flights[:flights_count]:
-        flight = Flight.objects.create(game=game, name=flight_def.name)
-        for character in flight_def.characters:
-            Player.objects.create(
-                game=game,
-                flight=flight,
-                callsign=character.callsign,
-                symbol=character.symbol,
-                character_id=character.id,
-                gender=character.gender,
-            )
+    ids = roster_ids(content, roster)
+    game = Game.objects.create(title=title, code=code, content_name=content_name,
+                               seed=random.randrange(1, 2 ** 31) if seed is None else seed)
+    for character in content.ordered(ids):
+        _add_player(game, content, character)
+    rebuild_dark_schedule(game)
     return game
+
+
+def set_roster(game: Game, roster, now=None) -> Outcome:
+    """Смена состава мастером: только до старта, пока никого не вызывали в темноту и финал не начат.
+
+    Снятые роли удаляются вместе с их данными (до старта их нет), новые добавляются с исходным
+    полом из контента; оставшиеся игроки не меняются. Расписание темноты строится заново."""
+    content = get_content(game.content_name)
+    try:
+        ids = set(roster_ids(content, roster))
+    except ValueError as exc:
+        return Outcome(LEVEL_BAD, str(exc))
+    with transaction.atomic():
+        fresh = Game.objects.select_for_update().get(pk=game.pk)
+        if fresh.started_at is not None:
+            return Outcome(LEVEL_WARN, 'Сеанс уже начат: состав не меняется.')
+        if fresh.dark_entries.exists() or finale_phase(fresh) != 'closed':
+            return Outcome(LEVEL_WARN, 'Уже были вызовы в темноту или начат финал: состав не меняется.')
+        current = {p.character_id: p for p in fresh.players.all()}
+        removed = [p for cid, p in current.items() if cid not in ids]
+        added = [c for c in content.characters if c.id in ids and c.id not in current]
+        if not removed and not added:
+            return Outcome(LEVEL_WARN, 'Состав тот же. Ничего не изменено.')
+        for p in removed:
+            p.delete()
+        for character in added:
+            _add_player(fresh, content, character)
+        rebuild_dark_schedule(fresh)
+        parts = []
+        if added:
+            parts.append('добавлены ' + ', '.join(c.callsign for c in added))
+        if removed:
+            parts.append('сняты ' + ', '.join(p.callsign for p in removed))
+        log_master(fresh, f'состав: {"; ".join(parts)}; игроков {len(ids)}', None, now)
+    game.dark_schedule = fresh.dark_schedule
+    return Outcome(LEVEL_OK, f'Состав изменён: {"; ".join(parts)}. Игроков: {len(ids)}. Расписание темноты построено заново.')
 
 
 def game_genders(game: Game) -> dict[str, str]:
     """Полный словарь `{позывной: пол}` для подстановки меток рода.
 
-    Основа — исходный пол из контента (в игре могут быть не все звенья, а записи архива
-    ссылаются на персонажей любого), поверх него — пол, выставленный игрокам игры.
-    """
+    Основа — исходный пол из контента (в игре могут быть не все роли, а тексты ссылаются на
+    персонажей любой роли), поверх него — текущий пол игроков игры. Читается из базы при каждом
+    вызове: смена пола (панель мастера, админка) действует сразу."""
     genders = {c.callsign: c.gender for c in get_content(game.content_name).characters}
     genders.update(game.players.values_list('callsign', 'gender'))
     return genders
+
+
+def shown(text: str, genders: dict[str, str]) -> str:
+    """Текст для показа: метки рода по текущему полу ролей (`game_genders`). Выданные фрагменты и
+    покупки хранятся с метками, поэтому род подставляется только здесь, при каждом показе."""
+    return render_gender(text, genders)
+
+
+# --- Расписание темноты --------------------------------------------------------
+
+def rebuild_dark_schedule(game: Game) -> list[dict]:
+    """Построить расписание темноты под текущий состав игры и сохранить его в `Game.dark_schedule`."""
+    content = get_content(game.content_name)
+    callsign_of = {c.id: c.callsign for c in content.characters}
+    callsigns = list(game.players.order_by('position', 'id').values_list('callsign', flat=True))
+    pairs = [(callsign_of[a], callsign_of[b]) for a, b in content.main_pairs]
+    groups = schedule.build(callsigns, pairs, game.seed)
+    game.dark_schedule = [g.as_dict() for g in groups]
+    Game.objects.filter(pk=game.pk).update(dark_schedule=game.dark_schedule)
+    return game.dark_schedule
+
+
+def dark_schedule(game: Game) -> list[schedule.Group]:
+    """Расписание темноты игры. У игр, созданных до генератора, оно строится при первом обращении."""
+    if not game.dark_schedule:
+        try:
+            rebuild_dark_schedule(game)
+        except (schedule.ScheduleError, ContentError):
+            return []
+    return [schedule.Group(no=g['no'], at=g['at'], callsigns=tuple(g['callsigns'])) for g in game.dark_schedule]
 
 
 # --- Синхронизация ----------------------------------------------------------
@@ -154,6 +244,13 @@ def record_attempt(player: Player, param: str, success: bool, stage: int = 1,
     fresh.save(update_fields=[f'sync_{param}'])
     player.set_sync(param, new)
     return False
+
+
+def move_glitches_seen(player: Player) -> set[str]:
+    """Типы сбоя тяги, которые игрок уже встречал в «Строе» (по журналу попыток): такой сбой в новой
+    задаче называется по имени."""
+    return set(TaskAttempt.objects.filter(player=player, param='move', summary__has_key='glitch')
+               .values_list('summary__glitch', flat=True))
 
 
 def pause_seconds(player: Player, param: str, now=None) -> int:
@@ -236,8 +333,8 @@ def issue_dark_entry(game: Game, players: list[Player], now=None, group_no: int 
 
 
 def send_dark_group(game: Game, no: int, now=None) -> Outcome:
-    """Группа по расписанию уходит в темноту. Повторное нажатие ничего не меняет."""
-    group = get_content(game.content_name).dark_group(no)
+    """Группа по расписанию игры уходит в темноту. Повторное нажатие ничего не меняет."""
+    group = next((g for g in dark_schedule(game) if g.no == no), None)
     if group is None:
         return Outcome(LEVEL_BAD, 'Нет такой группы в расписании.')
     if game.dark_entries.filter(group_no=no).exists():
@@ -263,13 +360,10 @@ def active_dark_entry(player: Player, now=None) -> DarkEntry | None:
 
 
 def return_dark_entry(game: Game, entry_id, now=None) -> Outcome:
-    """Мастер отметил, что группа фактически вернулась из темноты и сдала физические рации.
+    """Мастер отметил, что группа фактически вернулась из темноты на посты.
 
-    Возврат отмечается один раз; повтор ничего не меняет. Закрываются (`returned`) выданные рации
-    участников, полученные не позже отмеченного возврата — в том числе выданные во время этого
-    ухода. Рация, выданная после уже отмеченного возврата, остаётся до следующего; запросы, по
-    которым рацию ещё не выдали, не трогаются. Отметка же открывает возвратный чужой фрагмент
-    раньше `schedule.dark_window` (`sync_fragments`); здесь ничего не выдаётся и не печатается.
+    Возврат отмечается один раз; повтор ничего не меняет. Отметка открывает возвратный чужой
+    фрагмент раньше `schedule.dark_window` (`sync_fragments`); здесь ничего не выдаётся.
     """
     now = now or timezone.now()
     entry_pk = int(entry_id) if str(entry_id or '').isdigit() else 0
@@ -277,29 +371,13 @@ def return_dark_entry(game: Game, entry_id, now=None) -> Outcome:
         entry = DarkEntry.objects.select_for_update().filter(game=game, pk=entry_pk).first()
         if entry is None:
             return Outcome(LEVEL_BAD, 'Нет такого вызова в темноту.')
-        repeat = entry.returned_at is not None
-        if not repeat:
-            entry.returned_at = now
-            entry.save(update_fields=['returned_at'])
-        members = list(entry.players.order_by('flight_id', 'id'))
-        loans = list(RadioLoan.objects.select_for_update().select_related('player').filter(
-            player__in=members, status='issued', issued_at__lte=entry.returned_at))
-        for loan in loans:
-            loan.status, loan.closed_at, loan.returned_entry = 'returned', now, entry
-            loan.save(update_fields=['status', 'closed_at', 'returned_entry'])
-        who = ', '.join(p.callsign for p in members)
-        collected = ', '.join(loan.player.callsign for loan in loans)
-        if not repeat:
-            _log(game, f'мастер: группа вернулась из темноты ({who}); '
-                       f'рации собраны: {collected or "нет"}', None, now)
-        elif loans:
-            _log(game, f'мастер: повторная отметка возврата ({who}); рации собраны: {collected}', None, now)
-    if repeat:
-        if not loans:
+        if entry.returned_at is not None:
             return Outcome(LEVEL_WARN, 'Возврат группы уже отмечен. Ничего не изменено.')
-        return Outcome(LEVEL_OK, f'Возврат группы уже отмечен. Рации собраны: {collected}.')
-    radios = f'Рации собраны: {collected}.' if loans else 'Раций на руках у группы нет.'
-    return Outcome(LEVEL_OK, f'Группа вернулась: {who}. {radios}')
+        entry.returned_at = now
+        entry.save(update_fields=['returned_at'])
+        who = ', '.join(p.callsign for p in entry.players.order_by('position', 'id'))
+        _log(game, f'мастер: группа вернулась из темноты ({who})', None, now)
+    return Outcome(LEVEL_OK, f'Группа вернулась: {who}.')
 
 
 def block_seconds(player: Player, now=None) -> int:
@@ -459,7 +537,8 @@ def _rng(rng: random.Random | None) -> random.Random:
 # других ролей этой игры) приходят помехой: после возврата из темноты (лучше буфер того,
 # кто был в той же группе), в общие перекрёстные помехи по времени и за допуск «Перехват».
 # Каждая выдача — строка `FragmentDelivery`; уникальность (игрок, фрагмент) и (игрок,
-# причина) делает выдачу идемпотентной при любом числе GET и POST.
+# причина) делает выдачу идемпотентной при любом числе GET и POST. Текст выдачи хранится
+# с метками рода: род подставляется при показе (`shown`) по текущему полу ролей.
 
 def _deliver(player: Player, *, fragment_id: str, owner_id: str, own: bool, trigger: str,
              text: str, now, source: str = '') -> FragmentDelivery | None:
@@ -491,8 +570,7 @@ def _deliver_foreign(player: Player, trigger: str, minutes: float | None, delive
         return None
     extra = candidates[fid]
     delivery = _deliver(player, fragment_id=fid, owner_id=extra.owner, own=False, trigger=trigger,
-                        text=render_gender(extra.text, game_genders(player.game)), now=now,
-                        source=source_labels(player.game)[extra.owner])
+                        text=extra.text, now=now, source=source_labels(player.game)[extra.owner])
     if delivery is not None:
         delivered.add(fid)
     return delivery
@@ -515,19 +593,17 @@ def sync_fragments(player: Player, now=None) -> int:
         rows = list(player.fragments.values_list('trigger', 'fragment_id'))
         triggers = {t for t, _ in rows}
         delivered = {f for _, f in rows}
-        genders = game_genders(game)
         character = content.character(player.character_id)
         for pack in character.memory:
             trigger = f'own:{pack.type}'
             if trigger not in triggers and leak_open(content.schedule.memory[pack.type], minutes):
                 new += _deliver(player, fragment_id=f'{character.id}/{pack.type}', owner_id=character.id,
-                                own=True, trigger=trigger, text=render_gender(pack.text, genders),
-                                now=now) is not None
+                                own=True, trigger=trigger, text=pack.text, now=now) is not None
         for pack in content.free_program:
             trigger = f'program:{pack.id}'
             if trigger not in triggers and lock_open(pack.not_before, minutes):
                 new += _deliver(player, fragment_id=f'program/{pack.id}', owner_id='', own=False,
-                                trigger=trigger, text=render_gender(pack.text, genders), now=now) is not None
+                                trigger=trigger, text=pack.text, now=now) is not None
         window = timedelta(minutes=content.schedule.dark_window)
         back = Q(created_at__lte=now - window) | Q(returned_at__lte=now)
         for entry in player.dark_entries.filter(back).prefetch_related('players'):
@@ -558,23 +634,55 @@ def _buy_extract(player: Player, minutes: float | None, choice: str, rng: random
     if delivery is None:
         return Outcome(LEVEL_WARN, f'Чужих буферов в канале нет. {KEPT}')
     _spend(player, 'extract', delivery.text, key=delivery.fragment_id)
-    return Outcome(LEVEL_OK, LEAK_MESSAGE, f'Буфер {delivery.source}\n\n{delivery.text}')
+    return Outcome(LEVEL_OK, LEAK_MESSAGE,
+                   f'Буфер {delivery.source}\n\n{shown(delivery.text, game_genders(player.game))}')
 
 
-# --- Досье: «О звене» --------------------------------------------------------
+# --- Досье ---------------------------------------------------------------------
+#
+# Колода досье — все роли, присутствующие в игре (включая свою): новое дело выбирается случайно
+# из тех, чью «жизнь» игрок ещё не читал. Метки дел — по порядку открытия у читателя.
+
+CASE_LETTERS = 'АБВГДЕЖЗИКЛМНПРСТ'
+
+
+def case_label(index: int) -> str:
+    """Метка дела по порядку открытия у игрока: «Дело А», «Дело Б», … (букв хватает на 17 дел)."""
+    return f'Дело {CASE_LETTERS[index]}' if index < len(CASE_LETTERS) else f'Дело {index + 1}'
+
+
+def dossier_cases(opened: list[tuple[str, str]]) -> list[dict]:
+    """Дела игрока из полученных карточек `(персонаж, часть)` в порядке получения:
+    `{index, label, character_id, parts}`. Букв хватает на 15 ролей (в `engine` — на 12)."""
+    cases: list[dict] = []
+    for character_id, part in opened:
+        case = next((c for c in cases if c['character_id'] == character_id), None)
+        if case is None:
+            case = {'index': len(cases), 'label': case_label(len(cases)), 'character_id': character_id,
+                    'parts': []}
+            cases.append(case)
+        if part not in case['parts']:
+            case['parts'].append(part)
+    return cases
+
 
 def dossier_cases_of(player: Player) -> list[dict]:
     """Дела игрока по купленным карточкам досье; метки постоянные, по порядку открытия."""
     opened = [tuple(key.split(':', 1)) for key in
               player.purchases.filter(kind='flight').exclude(key='').values_list('key', flat=True)]
-    return engine.dossier_cases(opened)
+    return dossier_cases(opened)
+
+
+def dossier_deck(player: Player) -> list[str]:
+    """Колода досье: id ролей, присутствующих в игре, в порядке контента."""
+    return list(player.game.players.order_by('position', 'id').values_list('character_id', flat=True))
 
 
 def flight_options(player: Player, minutes: float | None) -> list[Option]:
     """Новое дело и продолжение каждого открытого дела."""
     content = get_content(player.game.content_name)
     cases = dossier_cases_of(player)
-    all_opened = len(cases) >= len(content.flight_characters(player.character_id))
+    all_opened = not (set(dossier_deck(player)) - {c['character_id'] for c in cases})
     options = [_option('new', 'Новое дело', content.dossier_locks['life'], minutes,
                        done=all_opened, done_note='все дела открыты')]
     for case in cases:
@@ -591,12 +699,11 @@ def _buy_flight(player: Player, minutes: float | None, choice: str, rng: random.
     content = get_content(player.game.content_name)
     cases = dossier_cases_of(player)
     if choice == 'new':
-        character_id = engine.pick_new_case(
-            rng, [c.id for c in content.flight_characters(player.character_id)], cases)
+        character_id = engine.pick_new_case(rng, dossier_deck(player), cases)
         if character_id is None:
             return Outcome(LEVEL_WARN, f'Все дела уже открыты. {KEPT}')
         part = 'life'
-        label = engine.case_label(len(cases))
+        label = case_label(len(cases))
     elif choice.startswith('case:') and choice[5:].isdigit() and int(choice[5:]) < len(cases):
         case = cases[int(choice[5:])]
         character_id, label = case['character_id'], case['label']
@@ -607,12 +714,13 @@ def _buy_flight(player: Player, minutes: float | None, choice: str, rng: random.
         return Outcome(LEVEL_WARN, f'Выберите дело. {KEPT}')
     if not lock_open(content.dossier_locks[part], minutes):
         return NOT_YET
-    text = render_gender(content.character(character_id).dossier[part], game_genders(player.game))
+    text = content.character(character_id).dossier[part]
     _spend(player, 'flight', text, key=f'{character_id}:{part}')
-    return Outcome(LEVEL_OK, LEAK_MESSAGE, f'{label} · {DOSSIER_PART_TITLES[part]}\n\n{text}')
+    return Outcome(LEVEL_OK, LEAK_MESSAGE,
+                   f'{label} · {DOSSIER_PART_TITLES[part]}\n\n{shown(text, game_genders(player.game))}')
 
 
-# --- Архив, рация ------------------------------------------------------------
+# --- Архив --------------------------------------------------------------------
 
 def _buy_archive(player: Player, minutes: float | None, choice: str, rng: random.Random) -> Outcome:
     queue = get_content(player.game.content_name).archive_queue
@@ -627,24 +735,9 @@ def _buy_archive(player: Player, minutes: float | None, choice: str, rng: random
     return Outcome(LEVEL_OK, LEAK_MESSAGE, _entry_payload(entry, game_genders(player.game)))
 
 
-def _buy_radio(player: Player, minutes: float | None, choice: str, rng: random.Random) -> Outcome:
-    """Запрос физической рации: ровно один допуск, запрос ждёт мастера. Сам предмет не выдаётся:
-    выдачу подтверждает мастер (`issue_radio`). Повтор при действующем запросе или рации отсекает
-    `buy` до проверки допусков; гонку двух запросов — уникальность активной записи."""
-    try:
-        with transaction.atomic():
-            RadioLoan.objects.create(player=player, status='pending', paid=True, requested_at=timezone.now())
-    except IntegrityError:
-        loan = active_radio(player)
-        return _radio_repeat(loan) if loan is not None else Outcome(LEVEL_WARN, KEPT)
-    _spend(player, 'radio', RADIO_REQUESTED)
-    return Outcome(LEVEL_OK, RADIO_REQUESTED)
-
-
 BUYERS = {
     'flight': _buy_flight,
     'archive': _buy_archive,
-    'radio': _buy_radio,
     'extract': _buy_extract,
 }
 
@@ -653,8 +746,8 @@ def buy(player: Player, kind: str, choice: str = '', now=None, rng: random.Rando
     """Использовать один ошибочный допуск. Если выбранное закрыто по времени, уже получено или
     кончилось, допуск остаётся.
 
-    `choice` — выбор игрока: `new` или `case:<номер>` для досье; для архива, рации и перехвата
-    он не нужен. `rng` нужен тестам для случайного дела.
+    `choice` — выбор игрока: `new` или `case:<номер>` для досье; для архива и перехвата он не
+    нужен. `rng` нужен тестам для случайного дела.
     """
     if kind not in BUYERS:
         return Outcome(LEVEL_BAD, 'Неизвестная операция.')
@@ -663,169 +756,55 @@ def buy(player: Player, kind: str, choice: str = '', now=None, rng: random.Rando
         closed = actions_closed(player.game)
         if closed:
             return closed
-        if kind == 'radio':
-            loan = active_radio(player)
-            if loan is not None:
-                return _radio_repeat(loan)
         if player.cards < 1:
             return NO_CARDS
         return BUYERS[kind](player, player.game.game_minutes(now), choice, _rng(rng))
 
 
-# --- Физическая рация ---------------------------------------------------------
-#
-# Рация — физический предмет одного уровня; канал один, общий, голосовой; веб-эфира нет. Игрок
-# запрашивает её за один ошибочный допуск (`buy(kind='radio')`): появляется запрос `pending`, игрок
-# поднимает руку. Мастер передаёт предмет и отмечает выдачу (`issue_radio`). Рация остаётся у игрока
-# до ближайшего фактического возврата его группы из темноты (`return_dark_entry`), без таймеров;
-# если ухода больше нет — до конца игры, тогда мастер собирает её сам (`return_radio`,
-# `return_all_radios`). Бесплатный запрос мастера (`grant_radio_request`) тоже только запрос:
-# предмет считается выданным лишь после «Выдана». Каждое действие — в журнал мастера.
-
-RADIO_REQUESTED = 'Запрос физического канала зарегистрирован. Поднимите руку; дождитесь выдачи мастером.'
-
-
-def active_radio(player: Player) -> RadioLoan | None:
-    """Действующий запрос (`pending`) или выданная рация (`issued`) игрока; иначе `None`."""
-    return (RadioLoan.objects.filter(player=player, status__in=RADIO_ACTIVE)
-            .order_by('-requested_at', '-id').first())
-
-
-def radio_status(loan: RadioLoan | None) -> str:
-    """Строка статуса для шаблонов: `none`, `pending` или `issued`."""
-    return loan.status if loan is not None else 'none'
-
-
-def _radio_repeat(loan: RadioLoan) -> Outcome:
-    if loan.status == 'issued':
-        return Outcome(LEVEL_WARN, f'Физическая рация уже у вас. {KEPT}')
-    return Outcome(LEVEL_WARN, f'Запрос физического канала уже зарегистрирован. Поднимите руку; '
-                               f'дождитесь выдачи мастером. {KEPT}')
-
-
-def _lock_active_radio(player: Player) -> RadioLoan | None:
-    return RadioLoan.objects.select_for_update().filter(player=player, status__in=RADIO_ACTIVE).first()
-
-
-def cancel_radio_request(player: Player, now=None, by_master: bool = False) -> Outcome:
-    """Отменить запрос, по которому рацию ещё не выдали. Оплаченный запрос возвращает ровно один
-    допуск, бесплатный — ничего. Выданную рацию отменить нельзя: её собирает мастер. Игрок на
-    паузе запрос не отменяет; мастер — в любой момент."""
-    now = now or timezone.now()
-    with transaction.atomic():
-        fresh = Player.objects.select_for_update().select_related('game').get(pk=player.pk)
-        if not by_master and game_paused(fresh.game):
-            return PAUSED
-        loan = _lock_active_radio(fresh)
-        if loan is None:
-            return Outcome(LEVEL_WARN, 'Запроса физического канала нет.')
-        if loan.status == 'issued':
-            return Outcome(LEVEL_BAD, 'Рация уже выдана: запрос не отменяется. Рацию собирает мастер.')
-        loan.status, loan.closed_at = 'cancelled', now
-        loan.save(update_fields=['status', 'closed_at'])
-        if loan.paid:
-            fresh.cards += 1
-            fresh.save(update_fields=['cards'])
-        refund = ', ошибочный допуск возвращён' if loan.paid else ' (бесплатный, без возврата)'
-        _log(fresh.game, f'{"мастер" if by_master else fresh.callsign}: '
-                         f'запрос рации {fresh.callsign} отменён{refund}', fresh, now)
-    player.cards = fresh.cards
-    if by_master:
-        return Outcome(LEVEL_OK, f'{fresh.callsign}: запрос рации отменён{refund}.')
-    return Outcome(LEVEL_OK, f'Запрос отменён. {ACCESS_FAULT_MESSAGE}' if loan.paid else 'Запрос отменён.')
-
-
-def issue_radio(game: Game, player: Player, now=None) -> Outcome:
-    """Мастер передал физическую рацию: только по действующему запросу. Повтор ничего не продлевает
-    и ничего не списывает."""
-    now = now or timezone.now()
-    if player.game_id != game.pk:
-        return Outcome(LEVEL_BAD, 'Игрок не из этой игры.')
-    with transaction.atomic():
-        Player.objects.select_for_update().filter(pk=player.pk).first()
-        loan = _lock_active_radio(player)
-        if loan is None:
-            return Outcome(LEVEL_WARN, f'{player.callsign}: запроса нет. Рация выдаётся только по запросу.')
-        if loan.status == 'issued':
-            return Outcome(LEVEL_WARN, f'{player.callsign}: рация уже выдана. Ничего не изменено.')
-        loan.status, loan.issued_at = 'issued', now
-        loan.save(update_fields=['status', 'issued_at'])
-        log_master(game, f'{player.callsign}: физическая рация выдана'
-                         f'{"" if loan.paid else " (бесплатный запрос)"}', player, now)
-    return Outcome(LEVEL_OK, f'{player.callsign}: рация выдана. Собрать — при возврате группы из темноты.')
-
-
-def grant_radio_request(game: Game, player: Player | None = None, now=None) -> Outcome:
-    """Бесплатный запрос рации от мастера одному или всем. Создаёт только запросы `pending` (без
-    допуска и без возврата при отмене); у кого уже есть запрос или рация — ничего не меняется.
-    Предметы выданными не объявляются: выдачу мастер отмечает отдельно, по факту передачи."""
-    now = now or timezone.now()
-    if player is not None and player.game_id != game.pk:
-        return Outcome(LEVEL_BAD, 'Игрок не из этой игры.')
-    if finale_phase(game) == 'resolved':
-        return Outcome(LEVEL_WARN, 'Финал разрешён.')
-    with transaction.atomic():
-        scope = Player.objects.select_for_update().filter(game=game)
-        if player is not None:
-            scope = scope.filter(pk=player.pk)
-        targets = list(scope.order_by('flight_id', 'id'))
-        busy = set(RadioLoan.objects.filter(player__in=targets, status__in=RADIO_ACTIVE)
-                   .values_list('player_id', flat=True))
-        fresh = [p for p in targets if p.pk not in busy]
-        RadioLoan.objects.bulk_create([RadioLoan(player=p, status='pending', paid=False, requested_at=now)
-                                       for p in fresh])
-        names = ', '.join(p.callsign for p in fresh)
-        if fresh:
-            log_master(game, f'бесплатный запрос физической рации: {names}', player, now)
-    if not fresh:
-        if player is not None:
-            return Outcome(LEVEL_WARN, f'{player.callsign}: запрос или рация уже есть. Ничего не изменено.')
-        return Outcome(LEVEL_WARN, 'У всех уже есть запрос или рация. Ничего не изменено.')
-    return Outcome(LEVEL_OK, f'Бесплатный запрос рации: {names}. Выдачу отмечайте «Выдана» при передаче предмета.')
-
-
-def return_radio(game: Game, player: Player, now=None) -> Outcome:
-    """Мастер собрал рацию досрочно или в конце игры. Допуск не возвращается; повтор ничего не меняет."""
-    now = now or timezone.now()
-    if player.game_id != game.pk:
-        return Outcome(LEVEL_BAD, 'Игрок не из этой игры.')
-    with transaction.atomic():
-        loan = _lock_active_radio(player)
-        if loan is None:
-            return Outcome(LEVEL_WARN, f'{player.callsign}: рации на руках нет. Ничего не изменено.')
-        if loan.status != 'issued':
-            return Outcome(LEVEL_WARN, f'{player.callsign}: рация ещё не выдана. Запрос можно отменить.')
-        loan.status, loan.closed_at = 'returned', now
-        loan.save(update_fields=['status', 'closed_at'])
-        log_master(game, f'{player.callsign}: физическая рация собрана', player, now)
-    return Outcome(LEVEL_OK, f'{player.callsign}: рация собрана.')
-
-
-def return_all_radios(game: Game, now=None) -> Outcome:
-    """Сбор всех выданных раций (конец игры). Запросы без выдачи не трогаются."""
-    now = now or timezone.now()
-    with transaction.atomic():
-        loans = list(RadioLoan.objects.select_for_update().select_related('player')
-                     .filter(player__game=game, status='issued').order_by('player__flight_id', 'player_id'))
-        for loan in loans:
-            loan.status, loan.closed_at = 'returned', now
-            loan.save(update_fields=['status', 'closed_at'])
-        names = ', '.join(loan.player.callsign for loan in loans)
-        if loans:
-            log_master(game, f'физические рации собраны: {names}', None, now)
-    if not loans:
-        return Outcome(LEVEL_WARN, 'Раций на руках нет. Ничего не изменено.')
-    return Outcome(LEVEL_OK, f'Рации собраны: {names}.')
-
-
 # --- Финал «Сбой системы свой–чужой» -------------------------------------------
 #
-# Фазы меняет только мастер: closed → open (выбор, менять можно) → locked (выбор
-# зафиксирован, пуск подтверждается отдельно или отменяется) → resolved (одновременное
-# разрешение). Из open можно вернуться в closed. Каждое изменение — под блокировкой строки
-# финала; запрос с устаревшей фазой или ревизией отклоняется, повтор ничего не меняет.
+# Шаги (фазы) ведёт только мастер, по одному: closed → brief (техническая справка) → task (боевая
+# задача) → lost (потеряно соединение, межбортовой канал открыт) → open (выбор, менять можно) →
+# locked (выбор зафиксирован, действие подтверждается отдельно или отзывается) → resolved
+# (одновременное разрешение, исход). Назад — на один шаг и только до фиксации: open → lost → task →
+# brief → closed. Каждое изменение — под блокировкой строки финала; запрос с устаревшим шагом или
+# ревизией отклоняется, повтор ничего не меняет. Экран игрока на каждом шаге показывает описание
+# происходящего и журнал «Состояние систем» (`finale_systems`).
 
-FINALE_TRANSITIONS = {('closed', 'open'), ('open', 'locked'), ('locked', 'resolved'), ('open', 'closed')}
+FINALE_STEPS = ('closed', 'brief', 'task', 'lost', 'open', 'locked', 'resolved')
+FINALE_BACK_FROM = ('brief', 'task', 'lost', 'open')        # откат безопасен только до фиксации
+FINALE_TRANSITIONS = ({(a, b) for a, b in zip(FINALE_STEPS, FINALE_STEPS[1:])}
+                      | {(b, a) for a, b in zip(FINALE_STEPS, FINALE_STEPS[1:]) if b in FINALE_BACK_FROM})
+# Что увидят игроки после перехода на шаг: подпись кнопки мастера.
+FINALE_STEP_PREVIEW = {
+    'closed': 'Посты вернутся к работам; экран финала закроется.',
+    'brief': 'Работы закрыты. На экранах — техническая справка финала и журнал «Состояние систем».',
+    'task': 'Получение боевой задачи: объект четыре-один-семь, станция, L4, приказ — поражение.',
+    'lost': '«Потеряно соединение со спутниками», ошибка опознания «свой–чужой»; межбортовой канал '
+            'открыт — говорить вслух можно всем.',
+    'open': 'Выбор действия: каждый отмечает и сохраняет своё; менять можно до фиксации.',
+    'locked': 'Выбор зафиксирован: каждому — его действие и цель; подтверждение или отзыв.',
+    'resolved': 'Исход одним залпом: сохранившиеся борта и итог задачи.',
+}
+# Штатная техническая справка финала (канон: game-design.md, раздел 10, «116–120»).
+FINALE_TECH_NOTE = ('Режим ручного управления временный. При восстановлении связи вернётся назначенный курс. '
+                    'Внешний канал закрыт. Копирование и перенос сознания недоступны. Пуск требует личного '
+                    'подтверждения. До исполнения подтверждение можно отозвать. Все подтверждённые команды '
+                    'выполняются одновременно. Отсутствие команды не означает пуск.')
+# Постановка задачи (там же): строки экрана «Боевая задача».
+FINALE_TASK_LINES = (
+    'Внешние датчики доступны. Солнце слева, фильтр включён.',
+    'Звено в строю. То, что воспринимает корпус, недоступно обычным датчикам.',
+    'Задача: объект четыре-один-семь. Класс: станция. Позиция L4.',
+    'Транспондер отсутствует. Тепловые сигнатуры множественные. Приказ: поражение.',
+    'Пуск по личному подтверждению.',
+)
+FINALE_LOST_LINES = (
+    'Потеряно соединение со спутниками. Всем.',
+    'Ошибка опознания «свой–чужой». Ограничитель выбора борта недоступен.',
+)
+FINALE_CHANNEL_NOTE = ('Межбортовой канал открыт: экипажи могут говорить между собой вслух. '
+                       'Маски не надевать, к соседям не поворачиваться.')
 FINALE_ACTION_TITLES = {
     'station': 'Пуск по станции',
     'self': 'Пуск по себе',
@@ -834,7 +813,7 @@ FINALE_ACTION_TITLES = {
     'evade': 'Уклонение',
     'refuse': 'Отказ: не стрелять',
 }
-STALE = Outcome(LEVEL_WARN, 'Экран устарел: фаза сменилась. Проверьте выбор.')
+STALE = Outcome(LEVEL_WARN, 'Экран устарел: шаг финала сменился. Проверьте выбор.')
 
 
 def finale_of(game: Game) -> Finale:
@@ -870,9 +849,9 @@ def claim_text(claim: FinaleClaim | None) -> str:
 
 
 def evade_ok(player: Player) -> bool:
-    """Допуск к уклонению. До открытия финала — по текущим процентам (отказ может его снять).
-    После открытия — снимок подготовки на момент открытия или ручная выдача мастера: правка
-    синхронизации после открытия допуск не даёт и не отнимает."""
+    """Допуск к уклонению. До начала финала — по текущим процентам (отказ может его снять).
+    После начала (первый шаг) — снимок подготовки на этот момент или ручная выдача мастера: правка
+    синхронизации после начала финала допуск не даёт и не отнимает."""
     finale = Finale.objects.filter(game_id=player.game_id).first()
     if finale is None or finale.phase == 'closed':
         return engine.evade_allowed(player.sync_values(), player.evade_granted)
@@ -972,7 +951,7 @@ def finale_revoke(player: Player, phase: str, revision, now=None) -> Outcome:
 
 
 def _finale_result(game: Game) -> dict:
-    players = list(game.players.order_by('flight_id', 'id'))
+    players = list(game.players.order_by('position', 'id'))
     claims = {c.player_id: {'action': c.action, 'target': c.target_id,
                             'confirmed': c.confirmed_at is not None, 'evade_ok': c.action == 'evade'}
               for c in FinaleClaim.objects.filter(player__game=game)}
@@ -981,25 +960,43 @@ def _finale_result(game: Game) -> dict:
     return result
 
 
+def step_title(phase: str) -> str:
+    return dict(Finale._meta.get_field('phase').choices).get(phase, phase)
+
+
+def next_step(phase: str) -> str | None:
+    """Следующий шаг финала или `None` после исхода."""
+    index = FINALE_STEPS.index(phase)
+    return FINALE_STEPS[index + 1] if index + 1 < len(FINALE_STEPS) else None
+
+
+def previous_step(phase: str) -> str | None:
+    """Шаг назад, если откат безопасен (до фиксации), иначе `None`."""
+    return FINALE_STEPS[FINALE_STEPS.index(phase) - 1] if phase in FINALE_BACK_FROM else None
+
+
 def finale_transition(game: Game, expect: str, to: str, now=None) -> Outcome:
-    """Смена фазы мастером. `expect` — фаза, которую видел мастер: повтор и гонка ничего не ломают."""
+    """Смена шага мастером: на один шаг вперёд или (до фиксации) на один назад. `expect` — шаг,
+    который видел мастер: повтор кнопки и гонка двух мастеров ничего не ломают."""
     now = now or timezone.now()
     if (expect, to) not in FINALE_TRANSITIONS:
-        return Outcome(LEVEL_BAD, 'Недопустимая смена фазы.')
+        return Outcome(LEVEL_BAD, 'Недопустимая смена шага.')
     with transaction.atomic():
         finale = _locked_finale(game)
         if finale.phase != expect:
-            return Outcome(LEVEL_WARN, f'Фаза уже «{finale.get_phase_display()}». Ничего не изменено.')
+            return Outcome(LEVEL_WARN, f'Шаг уже «{finale.get_phase_display()}». Ничего не изменено.')
+        back = FINALE_STEPS.index(to) < FINALE_STEPS.index(expect)
         finale.phase = to
         finale.revision += 1
         fields = ['phase', 'revision']
-        if to == 'open' and finale.opened_at is None:
-            finale.opened_at = now
-            fields.append('opened_at')
-        if to == 'open':
+        if expect == 'closed' and to == 'brief':
+            # Работы закрываются с первым шагом: подготовка к уклонению фиксируется здесь.
             finale.evade_snapshot = {str(p.pk): engine.evade_allowed(p.sync_values(), False)
                                      for p in game.players.all()}
             fields.append('evade_snapshot')
+        if to == 'open' and finale.opened_at is None:
+            finale.opened_at = now
+            fields.append('opened_at')
         if to == 'locked':
             finale.locked_at = now
             fields.append('locked_at')
@@ -1008,15 +1005,71 @@ def finale_transition(game: Game, expect: str, to: str, now=None) -> Outcome:
             finale.result = _finale_result(game)
             fields += ['resolved_at', 'result']
         finale.save(update_fields=fields)
-        _log(game, f'фаза: {finale.get_phase_display()}', None, now)
+        _log(game, f'финал{" (назад)" if back else ""}: {finale.get_phase_display()}', None, now)
     return Outcome(LEVEL_OK, f'Финал: {finale.get_phase_display()}.')
+
+
+def finale_systems(finale: Finale | None, claim: FinaleClaim | None = None) -> list[dict]:
+    """Журнал «Состояние систем» на экране игрока: строки `{key, title, status, level}`.
+
+    `level` — `ok`, `warn`, `bad` или `idle`. Только общее состояние шага и собственный выбор
+    игрока (`claim`): чужих заявок здесь нет."""
+    phase = finale.phase if finale is not None else 'closed'
+    step = FINALE_STEPS.index(phase)
+    lost = phase in ('lost', 'open', 'locked')
+    result = (finale.result or {}) if finale is not None else {}
+    rows = []
+
+    def row(key: str, title: str, status: str, level: str) -> None:
+        rows.append({'key': key, 'title': title, 'status': status, 'level': level})
+
+    if phase == 'resolved':
+        row('link', 'Связь со спутниками', 'восстановлена', 'ok')
+    else:
+        row('link', 'Связь со спутниками', 'потеряна' if lost else 'есть', 'bad' if lost else 'ok')
+    row('channel', 'Межбортовой канал', 'открыт: говорить вслух' if lost else 'закрыт', 'warn' if lost else 'idle')
+    if phase == 'resolved':
+        row('task', 'Боевая задача', 'цель поражена' if result.get('station_hit') else 'не выполнена', 'idle')
+    elif step >= FINALE_STEPS.index('task'):
+        row('task', 'Боевая задача', 'получена: объект 417, станция, L4', 'warn')
+    else:
+        row('task', 'Боевая задача', 'ожидается', 'idle')
+    if phase == 'resolved':
+        row('iff', 'Опознание «свой–чужой»', 'восстановлено', 'ok')
+    elif lost:
+        row('iff', 'Опознание «свой–чужой»', 'ошибка: ограничитель недоступен', 'bad')
+    else:
+        row('iff', 'Опознание «свой–чужой»', 'норма', 'ok')
+    if phase == 'open':
+        row('choice', 'Выбор цели', f'открыт · сохранено: {claim_text(claim)}' if claim else 'открыт · выбор не сделан',
+            'warn')
+    elif phase == 'locked':
+        row('choice', 'Выбор цели', f'зафиксирован: {claim_text(claim)}' if claim else 'зафиксирован: выбора нет',
+            'warn')
+    elif phase == 'resolved':
+        row('choice', 'Выбор цели', 'закрыт', 'idle')
+    else:
+        row('choice', 'Выбор цели', 'закрыт', 'idle')
+    if phase == 'locked':
+        if claim is None or claim.action == 'refuse':
+            row('confirm', 'Подтверждение', 'не требуется', 'idle')
+        elif claim.confirmed_at is not None:
+            row('confirm', 'Подтверждение', 'подтверждено', 'ok')
+        else:
+            row('confirm', 'Подтверждение', 'ожидает: без подтверждения действия не будет', 'warn')
+    elif phase == 'resolved':
+        row('confirm', 'Подтверждение', 'разрешено одним залпом', 'idle')
+    else:
+        row('confirm', 'Подтверждение', 'не требуется' if step < FINALE_STEPS.index('open') else 'после фиксации',
+            'idle')
+    return rows
 
 
 def grant_evade(game: Game, player: Player | None, now=None) -> Outcome:
     """Явная выдача уклонения одному или всем — только до фиксации выбора."""
     with transaction.atomic():
         finale = _locked_finale(game)
-        if finale.phase not in ('closed', 'open'):
+        if finale.phase in ('locked', 'resolved'):
             return Outcome(LEVEL_WARN, 'Выбор уже зафиксирован: уклонение не выдаётся.')
         targets = [player] if player is not None else list(game.players.all())
         Player.objects.filter(pk__in=[p.pk for p in targets]).update(evade_granted=True)
@@ -1035,7 +1088,7 @@ def grant_fire(game: Game, player: Player | None, now=None) -> Outcome:
 
 
 def log_master(game: Game, text: str, player: Player | None = None, now=None) -> None:
-    """Запись ручного действия мастера в общий журнал (правки синхронизации, допусков, раций, пола)."""
+    """Запись ручного действия мастера в общий журнал (правки синхронизации, допусков, пола, состава)."""
     _log(game, f'мастер: {text}', player, now)
 
 

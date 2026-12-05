@@ -18,21 +18,14 @@ PARAM_CHOICES = [
     ('fire', 'Огонь'),
     ('energy', 'Питание'),
 ]
+# Ключ 'flight' — досье (историческое имя: раньше колода была своим звеном).
 PURCHASE_KINDS = [
     ('self', 'О себе (прежние игры)'),
-    ('flight', 'О звене'),
+    ('flight', 'Досье'),
     ('program', 'О программе (прежние игры)'),
     ('archive', 'Архив'),
-    ('radio', 'Запрос физической рации'),
     ('extract', 'Перехват чужого буфера'),
 ]
-RADIO_STATUSES = [
-    ('pending', 'запрошена'),
-    ('issued', 'выдана'),
-    ('returned', 'возвращена'),
-    ('cancelled', 'запрос отменён'),
-]
-RADIO_ACTIVE = ('pending', 'issued')
 GENDER_CHOICES = [
     ('m', 'м'),
     ('f', 'ж'),
@@ -44,7 +37,7 @@ ARCHIVE_VIA = [
 
 
 class Game(models.Model):
-    """Игровая сессия: одна на сеанс, у неё свой код входа и свои часы."""
+    """Игровая сессия: одна на сеанс, у неё свой код входа, свои часы, состав и расписание темноты."""
 
     code = models.CharField('код входа', max_length=32, unique=True)
     title = models.CharField('название', max_length=200)
@@ -53,6 +46,10 @@ class Game(models.Model):
     clock_offset_seconds = models.IntegerField('сдвиг часов, с', default=0)
     # Мастерская (внеигровая) пауза: часы стоят с этого момента. Возобновление сдвигает started_at.
     paused_at = models.DateTimeField('пауза с', null=True, blank=True)
+    # Зерно расписания темноты: одно зерно и один состав дают одно расписание (`schedule.build`).
+    seed = models.PositiveIntegerField('зерно расписания', default=0)
+    # Расписание темноты под состав игры: [{no, at, callsigns}], строится при создании и смене состава.
+    dark_schedule = models.JSONField('расписание темноты', default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -81,20 +78,10 @@ class Game(models.Model):
         return (now - self.started_at).total_seconds() / 60 + self.clock_offset_seconds / 60
 
 
-class Flight(models.Model):
-    game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='flights')
-    name = models.CharField('название', max_length=64)
-
-    class Meta:
-        ordering = ['id']
-
-    def __str__(self) -> str:
-        return self.name
-
-
 class Player(models.Model):
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='players')
-    flight = models.ForeignKey(Flight, on_delete=models.CASCADE, related_name='players')
+    # Место роли в контенте: игроки показываются в порядке ролей, а не в порядке добавления в состав.
+    position = models.PositiveSmallIntegerField('порядок', default=0)
     callsign = models.CharField('позывной', max_length=64)
     symbol = models.CharField('символ', max_length=16, choices=SYMBOL_CHOICES)
     is_imp = models.BooleanField('ИМП (не используется)', default=False)
@@ -114,9 +101,6 @@ class Player(models.Model):
     # Ошибочные допуски: при осознанном отказе система по сбою оставляет допуск. Имя поля прежнее,
     # чтобы не трогать данные прошлых игр.
     cards = models.PositiveIntegerField('ошибочные допуски', default=0)
-    # Исторический уровень веб-эфира прежних игр. Не читается и не пишется: рация теперь физическая
-    # (`RadioLoan`).
-    radio_level = models.PositiveSmallIntegerField('рация прежних игр (не используется)', default=0)
     wrong_codes = models.PositiveSmallIntegerField('неверных кодов подряд', default=0)
     codes_blocked_until = models.DateTimeField('ввод кодов закрыт до', null=True, blank=True)
     # Финал: мастер явно выдал уклонение (иначе нужно move >= 50 и energy >= 50).
@@ -125,7 +109,7 @@ class Player(models.Model):
     fire_granted = models.BooleanField('допуск к учебному огню', default=False)
 
     class Meta:
-        ordering = ['flight_id', 'id']
+        ordering = ['position', 'id']
         constraints = [
             models.UniqueConstraint(fields=['game', 'callsign'], name='ls_unique_callsign_per_game'),
         ]
@@ -157,9 +141,9 @@ class DarkEntry(models.Model):
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='dark_entries')
     created_at = models.DateTimeField(default=timezone.now)
     players = models.ManyToManyField(Player, related_name='dark_entries')
-    # Номер группы из расписания (`dark_groups` в контенте); пусто — группа собрана вручную.
+    # Номер группы из расписания игры (`Game.dark_schedule`); пусто — группа собрана вручную.
     group_no = models.PositiveSmallIntegerField('группа по расписанию', null=True, blank=True)
-    # Мастер отметил, что группа фактически вернулась и сдала физические рации.
+    # Мастер отметил, что группа фактически вернулась на посты.
     returned_at = models.DateTimeField('фактический возврат', null=True, blank=True)
 
     class Meta:
@@ -215,6 +199,7 @@ class Purchase(models.Model):
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name='purchases')
     kind = models.CharField(max_length=16, choices=PURCHASE_KINDS)
     key = models.CharField('что выбрано', max_length=64, blank=True, default='')
+    # Выданный текст с метками рода; род подставляется при показе (`services.shown`).
     payload = models.TextField('выдано', blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
@@ -222,52 +207,12 @@ class Purchase(models.Model):
         ordering = ['created_at', 'id']
 
 
-class RadioLoan(models.Model):
-    """Физическая рация одного уровня: запрос игрока и выдача предмета мастером.
-
-    `pending` — запрос зарегистрирован, игрок ждёт мастера; `issued` — мастер передал рацию;
-    `returned` — рацию собрали (при фактическом возврате группы из темноты, `returned_entry`, или
-    досрочно); `cancelled` — запрос отменён до выдачи. `paid` — запрос оплачен ошибочным допуском
-    (бесплатный запрос мастера при отмене ничего не возвращает). Активная запись у игрока одна.
-    """
-
-    player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name='radio_loans')
-    status = models.CharField('статус', max_length=16, choices=RADIO_STATUSES, default='pending')
-    paid = models.BooleanField('за ошибочный допуск', default=True)
-    requested_at = models.DateTimeField('запрос', default=timezone.now)
-    issued_at = models.DateTimeField('выдана', null=True, blank=True)
-    closed_at = models.DateTimeField('закрыта', null=True, blank=True)
-    returned_entry = models.ForeignKey(DarkEntry, null=True, blank=True, on_delete=models.SET_NULL,
-                                       related_name='radio_returns', verbose_name='возврат группы')
-
-    class Meta:
-        ordering = ['requested_at', 'id']
-        constraints = [
-            models.UniqueConstraint(fields=['player'], condition=models.Q(status__in=RADIO_ACTIVE),
-                                    name='ls_one_active_radio_per_player'),
-        ]
-        indexes = [
-            models.Index(fields=['status', 'requested_at'], name='ls_radio_status_idx'),
-        ]
-
-
-class RadioMessage(models.Model):
-    """Исторический веб-эфир прежних игр. Механика удалена: сообщения не пишутся и не читаются,
-    таблица оставлена ради данных."""
-
-    game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='radio_messages')
-    player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name='radio_messages')
-    text = models.TextField()
-    created_at = models.DateTimeField(default=timezone.now)
-
-    class Meta:
-        ordering = ['-created_at', '-id']
-
-
 class FragmentDelivery(models.Model):
     """Фрагмент, попавший на пост игрока: свой (по расписанию) или чужой (помеха).
 
-    Текст подставляется при выдаче и дальше не меняется. `trigger` — причина выдачи:
+    Текст хранится с метками рода `{Позывной:м|ж}` и выбран при выдаче; род подставляется при каждом
+    показе по текущему полу ролей игры (`services.shown`), поэтому смена пола сразу видна и в уже
+    выданном. `trigger` — причина выдачи:
     `own:<id>`, `dark:<группа>`, `crosstalk:<минута>`, `card:<n>`; вместе с уникальностью
     фрагмента это делает выдачу идемпотентной.
     """
@@ -290,11 +235,15 @@ class FragmentDelivery(models.Model):
         ]
 
 
+# Финал ведёт мастер по шагам; экраны игроков показывают состояние систем на каждом шаге.
 FINALE_PHASES = [
-    ('closed', 'закрыт'),
-    ('open', 'выбор'),
-    ('locked', 'зафиксирован, подтверждение'),
-    ('resolved', 'разрешён'),
+    ('closed', 'не начат'),
+    ('brief', 'техническая справка'),
+    ('task', 'боевая задача'),
+    ('lost', 'потеряно соединение'),
+    ('open', 'выбор открыт'),
+    ('locked', 'выбор зафиксирован, подтверждение'),
+    ('resolved', 'исход'),
 ]
 FINALE_ACTIONS = [
     ('station', 'Пуск по станции'),
@@ -307,7 +256,7 @@ FINALE_ACTIONS = [
 
 
 class Finale(models.Model):
-    """Финал «Сбой системы свой–чужой»: один на игру, фазы меняет только мастер."""
+    """Финал «Сбой системы свой–чужой»: один на игру, шаги (фазы) меняет только мастер."""
 
     game = models.OneToOneField(Game, on_delete=models.CASCADE, related_name='finale')
     phase = models.CharField(max_length=16, choices=FINALE_PHASES, default='closed')
@@ -316,7 +265,7 @@ class Finale(models.Model):
     locked_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
     result = models.JSONField('итог', default=dict, blank=True)
-    # Готовность к уклонению по подготовке на момент открытия: {player_id: bool}. После открытия
+    # Готовность к уклонению по подготовке на начало финала (первый шаг): {player_id: bool}. Дальше
     # правка синхронизации её не меняет; ручная выдача (`Player.evade_granted`) — до фиксации.
     evade_snapshot = models.JSONField('уклонение по подготовке при открытии', default=dict, blank=True)
 
@@ -334,7 +283,7 @@ class FinaleClaim(models.Model):
 
 
 class FinaleEvent(models.Model):
-    """Журнал мастера: заявки и подтверждения финала, смены фаз, ручные выдачи и правки игроков."""
+    """Журнал мастера: заявки и подтверждения финала, шаги финала, ручные выдачи и правки игроков."""
 
     game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name='finale_events')
     player = models.ForeignKey(Player, null=True, blank=True, on_delete=models.CASCADE, related_name='+')

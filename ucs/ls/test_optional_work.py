@@ -2,7 +2,7 @@
 
 Проверяется через настоящие представления и тестовый клиент Django (не живой прогон на устройстве):
 доступ по пределу этапа и автоматике во всех шести ветках, отсутствие побочных эффектов (проценты,
-автоматика, допуски, журнал попыток, фрагменты, рация), неучастие в скрытой страховке и паузе
+автоматика, допуски, журнал попыток, фрагменты, покупки), неучастие в скрытой страховке и паузе
 перекалибровки, одна выданная задача на refresh и второй браузер, повтор POST, закрытие до старта,
 на паузе и в финале, и то, что основной поток сам в дополнительную работу не ведёт.
 """
@@ -19,8 +19,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import engine, practice, services, views
-from .models import Player, RadioLoan, TaskAttempt
-from .tests import at_minute, solve_move
+from .models import Player, TaskAttempt
+from .tests import at_minute, finale_to, solve_move
 
 TEMPLATES = Path(__file__).resolve().parent / 'templates' / 'ls'
 KEY = practice.task_key
@@ -54,7 +54,7 @@ def main_html(response) -> str:
 
 class PracticeBase(TestCase):
     def setUp(self):
-        self.game = services.create_game('OW', 'ow-test', 'game', 3)
+        self.game = services.create_game('OW', 'ow-test', 'game')
         self.player = Player.objects.filter(game=self.game).order_by('id').first()
         self.client.post(reverse('ls:login'), {'game_id': self.game.pk, 'player_id': self.player.pk})
         at_minute(self.game, 20)
@@ -83,7 +83,7 @@ class PracticeBase(TestCase):
             'sync': p.sync_values(), 'cards': p.cards, 'fire_granted': p.fire_granted,
             'evade_granted': p.evade_granted, 'attempts': TaskAttempt.objects.filter(player=p).count(),
             'fragments': p.fragments.count(), 'purchases': p.purchases.count(),
-            'radio': RadioLoan.objects.filter(player=p).count(), 'archive': p.archive_opens.count(),
+            'archive': p.archive_opens.count(),
             'normal_tasks': {k: v for k, v in p.tasks.items() if not k.startswith(practice.KEY_PREFIX)},
         }
 
@@ -217,7 +217,7 @@ class AccessTests(PracticeBase):
         self.assertNotIn('id="practice"', main_html(self.client.get(reverse('ls:post'))))
         services.resume_game(self.game)
         self.assertGreaterEqual(self.tasks()[KEY('nav')]['issued_at'], task['issued_at'])   # пауза сдвигает и её
-        services.finale_transition(self.game, 'closed', 'open')
+        finale_to(self.game, 'open')
         response = self.answer('nav', task=task)
         self.assertRedirects(response, reverse('ls:finale'), fetch_redirect_response=False)
         response = self.client.get(self.url('nav'))

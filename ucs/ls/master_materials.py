@@ -32,9 +32,9 @@ SCRIPT_REF = 'game-design.md, §10 «Воркшоп, ведение и фина�
 def roster(game: Game) -> dict:
     """Список ролей сеанса: игрок, имя в выбранном роде, счётчики уже выданного.
 
-    `missing` — роли контента, которых в этом сеансе нет (сеанс создан не со всеми звеньями)."""
+    `missing` — роли контента, которых в этом сеансе нет (состав меньше 15 или набран вручную)."""
     content = get_content(game.content_name)
-    players = list(game.players.select_related('flight').annotate(
+    players = list(game.players.annotate(
         own_count=Count('fragments', filter=Q(fragments__own=True), distinct=True),
         foreign_count=Count('fragments', filter=Q(fragments__own=False) & ~Q(fragments__owner_id=''),
                             distinct=True),
@@ -139,8 +139,10 @@ def received(game: Game, player: Player) -> dict:
 
     `fragments` — свои, чужие и служебные фрагменты в порядке выдачи; у чужих раскрыт владелец
     (игроку виден только `source`). `dossier` — купленные части досье с настоящим позывным дела.
-    `archive` — открытые записи архива по текущему роду. `other` — прочие карточки прежних игр."""
+    `archive` — открытые записи архива. `other` — прочие карточки прежних игр. Все тексты (`text`) —
+    по текущему роду ролей сеанса, как их сейчас видит игрок."""
     content = get_content(game.content_name)
+    genders = services.game_genders(game)
     fragments = []
     for d in player.fragments.all():
         if d.own:
@@ -150,7 +152,8 @@ def received(game: Game, player: Player) -> dict:
             title = f'{_callsign_of(content, d.owner_id)} · обрывок {d.fragment_id.split("/")[-1]}'
         else:
             kind, title = 'program', 'Служебная запись'
-        fragments.append({'d': d, 'kind': kind, 'title': title, 'how': _trigger_text(d.trigger)})
+        fragments.append({'d': d, 'kind': kind, 'title': title, 'how': _trigger_text(d.trigger),
+                          'text': services.shown(d.text, genders)})
 
     purchases = list(player.purchases.all())
     cases = {c['character_id']: c['label'] for c in services.dossier_cases_of(player)}
@@ -160,13 +163,13 @@ def received(game: Game, player: Player) -> dict:
             character_id, _, part = p.key.partition(':')
             dossier.append({'p': p, 'label': cases.get(character_id, ''),
                             'callsign': _callsign_of(content, character_id),
-                            'part': DOSSIER_PART_TITLES.get(part, part)})
+                            'part': DOSSIER_PART_TITLES.get(part, part), 'text': services.shown(p.payload, genders)})
         elif p.kind in ('self', 'program') or (p.kind == 'flight' and not p.key):
-            other.append({'p': p, 'title': MEMORY_THEME_TITLES.get(p.key, '') if p.kind == 'self' else ''})
+            other.append({'p': p, 'title': MEMORY_THEME_TITLES.get(p.key, '') if p.kind == 'self' else '',
+                          'text': services.shown(p.payload, genders)})
 
     entries = {e.code: e for e in content.archive}
-    genders = services.game_genders(game)
-    archive = [{'o': o, 'title': entries[o.code].title, 'text': render_gender(entries[o.code].text, genders)}
+    archive = [{'o': o, 'title': entries[o.code].title, 'text': services.shown(entries[o.code].text, genders)}
                for o in player.archive_opens.all() if o.code in entries]
 
     return {

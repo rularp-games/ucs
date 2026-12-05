@@ -1,6 +1,6 @@
 {% extends "ls/model_base.html" %}
 {% load l10n %}
-{% block instruction %}Нажмите клетки маяков по порядку, затем точку выхода. Буква — столбец, цифра — строка. Смещение «2 вправо, 3 вниз» считается в клетках от названного маяка.{% if nav_cards %} Карточка созвездия показывает звезду-маяк (в кольце) и трёх её ближайших соседей в том же масштабе, что и поле: найдите этот рисунок среди звёзд и нажмите клетку маяка.{% endif %} Повторное касание отмеченной клетки снимает её отметку и все следующие.{% endblock %}
+{% block instruction %}Нажмите клетки маяков по порядку, затем точку выхода. Буква — столбец, цифра — строка. Смещение «2 вправо, 3 вниз» считается в клетках от названного маяка.{% if nav_cards %} Карточка созвездия показывает звезду-маяк (в кольце) и трёх её ближайших соседей в том же масштабе, что и поле: найдите этот рисунок среди звёзд и нажмите клетку маяка.{% endif %}{% if task.target %} Точка встречи: ромб — учебная цель сейчас, пунктирная стрелка — её сдвиг за один такт; отложите этот сдвиг от ромба столько раз, сколько тактов названо, и нажмите эту клетку.{% endif %} Повторное касание отмеченной клетки снимает её отметку и все следующие.{% endblock %}
 {% block model_style %}
   .navwrap { max-width: 640px; }
   .map { width: 100%; display: block; background: #070b11; border: 1px solid var(--line); border-radius: 4px; touch-action: manipulation; height: auto; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -22,6 +22,7 @@
   .ncard .no { position: absolute; left: 4px; top: 0; font: 600 12px ui-monospace, monospace; color: var(--accent); }
   .task-line { font-size: 18px; }
   .task-line b { color: var(--accent); font-family: ui-monospace, monospace; }
+  .task-line .hint { font-size: 15px; }
   #answer-form button { min-width: 120px; }
   @media (max-width: 600px) {
     .task-line { font-size: 16px; }
@@ -49,6 +50,8 @@
   {% if nav_cards and not short %}Маяки {% for c in nav_cards %}{{ c.number }}{% if not forloop.last %} и {% endif %}{% endfor %} — на карточках созвездий.<br>{% endif %}
   {% if nav_cards and short %}{% if nav_cards|length > 1 %}Маяки {% for c in nav_cards %}{{ c.number }}{% if not forloop.last %} и {% endif %}{% endfor %} — на карточках созвездий.{% else %}Маяк — на карточке созвездия.{% endif %}<br>{% endif %}
   {{ task.exit_text }}
+  {% if task.target %}<br><span class="dim hint">Ромб — учебная цель сейчас, пунктир — её сдвиг за один такт.</span>{% endif %}
+  {% if task.cards.0.rot %}<br><span class="dim hint">Корпус развернулся: карточки повёрнуты на четверть, пол- или три четверти оборота. Ищите тот же рисунок, повёрнутый.</span>{% endif %}
 </div>
 </div>
 <div class="navwrap">

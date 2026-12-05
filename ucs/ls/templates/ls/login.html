@@ -15,7 +15,7 @@
   <label class="field" for="login-player">Игрок
   <select id="login-player" name="player_id" required{% if not selected_game %} disabled{% endif %}>
     <option value="">{% if selected_game %}— выберите позывной —{% else %}сначала выберите сеанс{% endif %}</option>
-    {% for p in selected_players %}<option value="{{ p.id }}">{{ p.callsign }} · {{ p.flight }}</option>
+    {% for p in selected_players %}<option value="{{ p.id }}">{{ p.callsign }}</option>
     {% endfor %}
   </select></label>
   <button class="primary" id="login-submit" style="width:100%">Войти</button>
@@ -51,7 +51,7 @@
     var list = roster[game.value] || [];
     player.textContent = '';
     player.appendChild(option('', game.value ? '— выберите позывной —' : 'сначала выберите сеанс'));
-    list.forEach(function (p) { player.appendChild(option(String(p.id), p.callsign + ' · ' + p.flight)); });
+    list.forEach(function (p) { player.appendChild(option(String(p.id), p.callsign)); });
     player.disabled = !game.value;
     player.value = '';
     refreshButton();

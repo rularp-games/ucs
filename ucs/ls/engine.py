@@ -191,6 +191,10 @@ NAV_ROWS = 11
 NAV_STARS = {0: 46, 1: 46, 2: 70, 3: 70}
 NAV_NEIGHBOURS = 3
 NAV_TOLERANCE = 0.3          # допуск совпадения рисунка созвездия, клетки
+# Двойник созвездия: другая звезда, чьи три ближайших соседа стоят как на карточке с точностью до
+# этого расстояния при каком-нибудь повороте. На телефоне 0,3 клетки — около 12 px, на глаз такой
+# двойник неотличим от настоящего рисунка; полклетки (около 20 px) уже видны.
+NAV_LOOKALIKE = 0.5
 NAV_ROTATIONS = (90, 180, 270)
 
 
@@ -230,13 +234,45 @@ def _neighbours(stars: list[tuple[float, float]], index: int) -> list[tuple[floa
 
 def _pattern_unique(stars: list[tuple[float, float]], index: int, pattern: list[tuple[float, float]]) -> bool:
     """Ни у какой другой звезды нет соседей в тех же относительных позициях (при любом повороте)."""
+    bins: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for sx, sy in stars:
+        bins.setdefault((math.floor(sx), math.floor(sy)), []).append((sx, sy))
+
+    def star_near(px: float, py: float) -> bool:
+        cx, cy = math.floor(px), math.floor(py)
+        return any(math.hypot(sx - px, sy - py) <= NAV_TOLERANCE
+                   for bx in (cx - 1, cx, cx + 1) for by in (cy - 1, cy, cy + 1)
+                   for sx, sy in bins.get((bx, by), ()))
+
+    turns = [[_rotate(dx, dy, degrees) for dx, dy in pattern] for degrees in (0, 90, 180, 270)]
     for n, (x, y) in enumerate(stars):
         if n == index:
             continue
-        for degrees in (0, 90, 180, 270):
-            if all(any(math.hypot(sx - (x + px), sy - (y + py)) <= NAV_TOLERANCE for sx, sy in stars)
-                   for px, py in (_rotate(dx, dy, degrees) for dx, dy in pattern)):
+        for turned in turns:
+            if all(star_near(x + px, y + py) for px, py in turned):
                 return False
+    return True
+
+
+def _lookalike_free(near: list[list[tuple[float, float]]], radii: list[tuple[float, ...]], index: int) -> bool:
+    """Ни у какой другой звезды три ближайших соседа не стоят как у звезды `index` (с точностью
+    NAV_LOOKALIKE при любом повороте). `near[n]` — смещения трёх ближайших соседей звезды n,
+    `radii[n]` — их расстояния по возрастанию."""
+    pattern, (r1, r2, r3) = near[index], radii[index]
+    turns = [[_rotate(dx, dy, degrees) for dx, dy in pattern] for degrees in (0, 90, 180, 270)]
+    for n, others in enumerate(near):
+        # Соседи отсортированы по расстоянию: если расстояния не сходятся, не сойдётся и рисунок.
+        a, b, c = radii[n]
+        if n == index or abs(a - r1) >= NAV_LOOKALIKE or abs(b - r2) >= NAV_LOOKALIKE or abs(c - r3) >= NAV_LOOKALIKE:
+            continue
+        mine = radii[n]
+        orders = [order for order in itertools.permutations(range(NAV_NEIGHBOURS))
+                  if all(abs(mine[j] - r) < NAV_LOOKALIKE for j, r in zip(order, (r1, r2, r3)))]
+        for turned in turns:
+            for order in orders:
+                if all(math.hypot(px - others[j][0], py - others[j][1]) < NAV_LOOKALIKE
+                       for (px, py), j in zip(turned, order)):
+                    return False
     return True
 
 
@@ -282,6 +318,15 @@ def _midpoint_pair(a: tuple[int, int], b: tuple[int, int]) -> bool:
     return (a[0] - b[0]) % 2 == 0 and (a[1] - b[1]) % 2 == 0 and abs(a[0] - b[0]) + abs(a[1] - b[1]) >= 4
 
 
+def _ticks(n: int) -> str:
+    """Слово «такт» в нужной форме после числа: 1 такт, 3 такта, 5 тактов."""
+    if n % 10 == 1 and n % 100 != 11:
+        return 'такт'
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return 'такта'
+    return 'тактов'
+
+
 def gen_nav(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> dict:
     """Задача «Маяки». Ответ — клетки маяков по порядку, затем выход (см. `nav_expected`).
 
@@ -322,16 +367,18 @@ def gen_nav(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> di
                 wanted = 2
             candidates = [n for n, (x, y) in enumerate(stars) if 0.2 <= x % 1 <= 0.8 and 0.2 <= y % 1 <= 0.8]
             rng.shuffle(candidates)
+            near = [_neighbours(stars, n) for n in range(len(stars))] if wanted else []
+            radii = [tuple(math.hypot(dx, dy) for dx, dy in pattern) for pattern in near]
             for n in candidates:
                 if len(cards) == wanted:
                     break
                 cell = (int(stars[n][0]), int(stars[n][1]))
-                pattern = _neighbours(stars, n)
+                pattern = near[n]
                 if cell in beacons or max(math.hypot(dx, dy) for dx, dy in pattern) > 2.5:
                     continue
                 if extra and beacons and not _midpoint_pair(beacons[0], cell):
                     continue
-                if not _pattern_unique(stars, n, pattern):
+                if not _lookalike_free(near, radii, n) or not _pattern_unique(stars, n, pattern):
                     continue
                 rot = rng.choice(NAV_ROTATIONS) if stage_no >= 2 else 0
                 beacons.append(cell)
@@ -345,7 +392,7 @@ def gen_nav(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> di
         anchors: list[tuple[int, int]] = []
         if stage_no >= 3:
             exit_cell, target = _intercept(rng, beacons)
-            exit_text = f'Выйти в точку встречи с учебной целью через {target["n"]} тактов.'
+            exit_text = f'Выйти в точку встречи с учебной целью через {target["n"]} {_ticks(target["n"])}.'
         elif extra:
             (c1, r1), (c2, r2) = beacons
             middle = ((c1 + c2) // 2, (r1 + r2) // 2)
@@ -430,14 +477,16 @@ MOVE_PHYSICS = {
     'tilt_rate': 2.2,         # скорость наклона от кнопки
     'tilt_return': 0.8,       # возврат планки без кнопки
     'damp': 1.0,              # затухание скорости
-    'push': 0.3,              # толчок: мгновенная добавка к скорости
 }
-# Ступень синхронизации: окно, дрейф, толчки, движение окна, сколько держать.
+# Ступень синхронизации: окно, дрейф, толчки и их сила (мгновенная добавка к скорости), движение
+# окна, сколько держать. На 50% толчок без предупреждения слабее (0,25): при 0,3 игрок с реакцией
+# 0,27 с проваливал на толчках треть задач. На 25% толчок предупреждён, на 75% задача вдвое короче —
+# там прежние 0,3 дают столько же провалов, сколько 0,25 на 50%.
 MOVE_TABLE = {
-    0: {'half': 0.25, 'drift_max': 0.3, 'pushes': False, 'warn': False, 'moving': False, 'need': 20},
-    1: {'half': 0.22, 'drift_max': 0.4, 'pushes': True, 'warn': True, 'moving': False, 'need': 25},
-    2: {'half': 0.22, 'drift_max': 0.45, 'pushes': True, 'warn': False, 'moving': True, 'need': 30},
-    3: {'half': 0.22, 'drift_max': 0.45, 'pushes': True, 'warn': False, 'moving': True, 'need': 15},
+    0: {'half': 0.25, 'drift_max': 0.3, 'pushes': False, 'push': 0.3, 'warn': False, 'moving': False, 'need': 20},
+    1: {'half': 0.22, 'drift_max': 0.4, 'pushes': True, 'push': 0.3, 'warn': True, 'moving': False, 'need': 25},
+    2: {'half': 0.22, 'drift_max': 0.45, 'pushes': True, 'push': 0.25, 'warn': False, 'moving': True, 'need': 30},
+    3: {'half': 0.22, 'drift_max': 0.45, 'pushes': True, 'push': 0.3, 'warn': False, 'moving': True, 'need': 15},
 }
 MOVE_AMPLITUDE = 0.3              # размах движения окна («держать дистанцию до ведущего»)
 MOVE_PERIOD = (10, 14)            # период движения окна, секунды
@@ -446,9 +495,11 @@ MOVE_GLITCH_SECONDS = 2.5         # «Сбои»: длительность сб�
 MOVE_GLITCH_DELAY = 9             # запаздывание управления, шаги (0,3 с)
 MOVE_GLITCH_TYPES = ('invert', 'delay')
 MOVE_GLITCH_TITLES = {'invert': 'инверсия', 'delay': 'запаздывание'}
+# Знакомый игроку сбой (уже был в одной из его задач) называется на экране по имени.
+MOVE_GLITCH_TEXTS = {'invert': 'кнопки действуют наоборот', 'delay': 'кнопки срабатывают на 0,3 с позже'}
 MOVE_NARROW = 10                  # «Готовность»: последние секунды плотного строя
 MOVE_NARROW_HALF = {2: 0.15, 3: 0.17}
-MOVE_BLIND_SECONDS = 3            # повышенная ступень: метки ведущего пропадают на столько секунд
+MOVE_BLIND_SECONDS = 2            # повышенная ступень: метки ведущего пропадают на столько секунд
 MOVE_BLIND_FROM = 4               # не раньше этой секунды и не позже чем за 2 с до конца
 MOVE_RECORD = re.compile(r'([LRN])(\d{1,5})')
 MASK32 = 0xFFFFFFFF
@@ -492,7 +543,7 @@ def _blind_slot(rng: random.Random, need: int, pushes: list[list[int]], glitch: 
 
 
 def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: int = 0,
-             extra: bool = False) -> dict:
+             extra: bool = False, glitches_seen=()) -> dict:
     """Задача «Строй»: окно, дрейф, толчки и сбой тяги по ступени и этапу.
 
     Всё случайное, кроме дрейфа, записано в задаче (шаги толчков и сбоя), дрейф
@@ -500,8 +551,12 @@ def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: i
     для всех в пятнадцатиминутном окне.
 
     Повышенная ступень (`extra`): посреди задачи метки ведущего мигают секунду и пропадают
-    на 3 с (`physics.blind`), окно продолжает двигаться как прежде. Физика и проверка те же:
+    на 2 с (`physics.blind`), окно продолжает двигаться как прежде. Физика и проверка те же:
     сервер, как и раньше, требует, чтобы шарик весь срок был в окне.
+
+    `glitches_seen` — типы сбоя тяги, которые уже были в задачах этого игрока (`summary['glitch']` его
+    попыток по «Строю»). Если сбой этой задачи среди них, он назван по имени (`glitch_title`,
+    `glitch_text`); физика и розыгрыши от этого не меняются.
     """
     rng = random.Random(seed)
     extra = _extra_on(level, stage_no, extra)
@@ -536,6 +591,7 @@ def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: i
             'steps': need * MOVE_FPS,
             'half': row['half'],
             'drift_max': row['drift_max'],
+            'push': row['push'],
             'drift0': round(rng.choice((-1, 1)) * rng.uniform(0.08, 0.2), 3),
             'amplitude': MOVE_AMPLITUDE if row['moving'] else 0.0,
             'period': rng.randint(*MOVE_PERIOD) if row['moving'] else 1,
@@ -546,6 +602,9 @@ def gen_move(seed: int, level: int, stage_no: int = 1, now: float = 0.0, hall: i
             'narrow_seconds': MOVE_NARROW,
         },
     }
+    if glitch and glitch['type'] in set(glitches_seen):
+        task['glitch_title'] = MOVE_GLITCH_TITLES[glitch['type']]
+        task['glitch_text'] = MOVE_GLITCH_TEXTS[glitch['type']]
     if extra:
         # Участок выбирается после всех прежних розыгрышей: окно, дрейф и сбой те же, что без флага.
         start, kept = _blind_slot(rng, need, pushes, glitch)
@@ -920,6 +979,11 @@ def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0, extra: bo
         'marks': stage_no >= 2 and t >= 1,
         'reference': [function_text(name) for name, _ in PARTS_FUNCTIONS
                       if all(s in index for s, _ in dict(PARTS_FUNCTIONS)[name])] if t <= 1 else [],
+        # Справочник убран с 50%, но функции, тумблеров которых на панели 25% не было («Походное
+        # положение»: шасси появляется только на 50%), игрок ещё ни разу не видел — их на 50% показываем.
+        'new_functions': [function_text(name) for name, sets in PARTS_FUNCTIONS
+                          if all(s in index for s, _ in sets)
+                          and not all(s in PARTS_PANELS[1] for s, _ in sets)] if t == 2 else [],
         'flip': flip,
     }
     if extra:
@@ -985,6 +1049,7 @@ SENSE_TABLE = {
 }
 SENSE_STARS = (120, 160)
 SENSE_HIT = 0.7               # успех: нажатие не дальше этого от центра массы, клетки
+SENSE_HIT_MOVING = 1.0        # «Готовность»: для движущейся массы (ошибка прогноза втрое больше ошибки глаза)
 SENSE_EDGE = 1.5              # масса не ближе этого к краю поля
 SENSE_APART = 4.0             # две массы и ложная пустота не ближе этого друг к другу
 SENSE_FRAME_MS = 1200         # «Готовность»: два кадра движущейся массы
@@ -993,6 +1058,13 @@ SENSE_PAIR = (2.4, 3.0)       # повышенная ступень: расст�
 
 
 SENSE_GLOW_MAX = 2.4          # предел увеличения звезды на кольце
+# Кольцо должно быть видно всегда: по формуле линзы яркие звёзды края — изображения звёзд, стоявших
+# почти за самой массой, а при R = 0,8 и 120–160 звёздах на поле таких в среднем меньше одной, и
+# пустота без кольца ничем не отличалась от ложной. Поэтому за каждой массой (в каждом кадре) на
+# небе гарантированно стоят звёзды, чьи изображения на кольце крупнее обычных.
+SENSE_RING_MIN = 3            # ярких звёзд на кольце каждой массы, не меньше
+SENSE_RING_BRIGHT = 1.6       # «яркая»: нарисована в 1,6 раза крупнее обычной и больше
+SENSE_RING_DEPTH = 0.3        # добавленная звезда стоит не дальше 0,3 R от массы: на кольце она ≈ 1,8
 
 
 def _lens(stars: list[tuple[float, float, float]], mass: tuple[float, float],
@@ -1010,6 +1082,12 @@ def _lens(stars: list[tuple[float, float, float]], mass: tuple[float, float],
         gain = 1 / max(1e-6, 1 - (radius / seen) ** 4)
         out.append((mx + dx * seen / d, my + dy * seen / d, min(SENSE_GLOW_MAX, size * gain ** 0.75)))
     return out
+
+
+def _ring_count(stars: list[list[float]], centre: tuple[float, float], radius: float) -> int:
+    """Сколько ярких звёзд на кольце вокруг `centre` (не дальше 1,5 R)."""
+    cx, cy = centre
+    return sum(1 for x, y, size in stars if size >= SENSE_RING_BRIGHT and math.hypot(x - cx, y - cy) <= 1.5 * radius)
 
 
 def _on_field(points: list[tuple[float, float, float]]) -> list[list[float]]:
@@ -1114,9 +1192,22 @@ def gen_sense(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> 
             stars = [(x, y, k) for x, y, k in stars if math.hypot(x - hx, y - hy) > radius * 1.05]
         return _on_field(stars)
 
-    frames = [frame(masses)]
-    if motion:
-        frames.append(frame([tuple(motion['second'])]))
+    shots = [list(masses)] + ([[tuple(motion['second'])]] if motion else [])
+    ring = random.Random(zlib.crc32(f'ring:{seed}'.encode()))   # отдельное зерно: остальное поле прежнее
+    added: dict[tuple[float, float], int] = {}
+    frames = [frame(centres) for centres in shots]
+    for _ in range(SENSE_RING_MIN * 4):
+        dim = [centre for centres, stars in zip(shots, frames) for centre in centres
+               if _ring_count(stars, centre, radius) < SENSE_RING_MIN]
+        if not dim:
+            break
+        cx, cy = dim[0]
+        # Добавленные звёзды расходятся по кругу, чтобы кольцо не стало пятном с одной стороны.
+        k = added[dim[0]] = added.get(dim[0], 0) + 1
+        angle = 2 * math.pi * k / SENSE_RING_MIN + ring.uniform(-0.5, 0.5)
+        depth = radius * ring.uniform(0.08, SENSE_RING_DEPTH)
+        true_stars.append((cx + depth * math.cos(angle), cy + depth * math.sin(angle), 1.0))
+        frames = [frame(centres) for centres in shots]
     task = {
         'kind': 'sense',
         'seed': seed,
@@ -1157,13 +1248,19 @@ def parse_points(raw: str, limit: int = 4) -> list[tuple[float, float]] | None:
     return points if len(points) <= limit else None
 
 
+def sense_hit(task: dict) -> float:
+    """Допуск попадания, клетки: 1,0 для движущейся массы, 0,7 для неподвижной."""
+    return SENSE_HIT_MOVING if task.get('motion') else SENSE_HIT
+
+
 def check_sense(task: dict, answer: str | list) -> bool:
-    """Каждая масса отмечена ровно одним нажатием не дальше 0,7 клетки, лишних нажатий нет."""
+    """Каждая масса отмечена ровно одним нажатием не дальше допуска (`sense_hit`), лишних нажатий нет."""
     points = parse_points(answer) if isinstance(answer, str) else answer
     if points is None or len(points) != len(task['targets']):
         return False
+    hit = sense_hit(task)
     for tx, ty in task['targets']:
-        near = [p for p in points if math.hypot(p[0] - tx, p[1] - ty) <= SENSE_HIT]
+        near = [p for p in points if math.hypot(p[0] - tx, p[1] - ty) <= hit]
         if len(near) != 1:
             return False
     return True
@@ -1608,8 +1705,7 @@ def gen_energy(seed: int, level: int, stage_no: int = 1, extra: bool = False) ->
                 'extra_text': (f'В сцене связка: {ENERGY_TITLES[a]} не ниже уровня «{ENERGY_TITLES[b]}» '
                                f'({_link_reason(a, b)}). '
                                + ('Сверяйте её в каждой готовой раскладке вместе с шиной и теплом.' if t >= 3 else
-                                  'Сверяйте её вместе с шиной, теплом и требованиями: итоги внизу '
-                                  'связку не проверяют.')),
+                                  'Она стоит в списке требований сцены и проверяется вместе с ними.')),
             })
         return task
     raise RuntimeError('не удалось собрать задачу «Контура»')

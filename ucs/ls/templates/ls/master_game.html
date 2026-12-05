@@ -18,12 +18,11 @@
   .players-pick label { display: flex; align-items: center; gap: 10px; min-height: var(--touch); }
   tr.away td { background: #221c14; }
   tr.away.overdue td { background: #2a1d1c; }
-  .collect { color: var(--warn-ink); font-weight: 600; white-space: nowrap; }
-  .radio-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  tr.radio-pending td { background: #2a2412; }
-  .radio-grant { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
-  .radio-grant form { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .radio-grant select { width: auto; min-width: 160px; }
+  .roster-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 16px; }
+  .roster-pick label { display: flex; align-items: center; gap: 8px; min-height: var(--touch); flex-wrap: wrap; }
+  .roster-pick .rank { min-width: 2.5ch; text-align: right; color: var(--dim); }
+  .exits { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
+  .exits .none { color: var(--warn-ink); }
 {% endblock %}
 {% block content %}
 <div class="row">
@@ -58,48 +57,22 @@
   <p class="dim" style="font-size:13px;margin:0">Пауза останавливает часы зала: работы, операции с допусками и новые фрагменты ждут, уже выданное читается. Сдвиг часов меняет этап, открытия и расписание сразу для всех.</p>
 </div>
 
-<h2>Рации</h2>
-<div class="panel table-wrap" id="radio">
-  <table>
-    <tr><th>Позывной</th><th>Звено</th><th>Статус</th><th>Запрос</th><th>Действие</th></tr>
-    {% for l in radio_loans %}
-    <tr id="radio-{{ l.pk }}"{% if l.status == 'pending' %} class="radio-pending"{% endif %}>
-      <td><a href="{% url 'ls:master_player' game.pk l.player_id %}">{{ l.player.callsign }}</a></td>
-      <td>{{ l.player.flight.name }}</td>
-      <td>{% if l.status == 'pending' %}<span class="tag closed">ждёт выдачи</span>{% else %}<span class="tag open">выдана{% if l.issued_at %} {{ l.issued_at|date:"H:i" }}{% endif %}</span>{% endif %}</td>
-      <td class="mono">{{ l.requested_at|date:"H:i" }} · {% if l.paid %}за допуск{% else %}бесплатно{% endif %}</td>
-      <td><div class="radio-actions">{% if l.status == 'pending' %}
-        <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<input type="hidden" name="player" value="{{ l.player_id }}">
-          <button class="small primary" name="op" value="radio_issue">Выдана</button></form>
-        <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Отменить запрос рации {{ l.player.callsign|escapejs }}?{% if l.paid %} Допуск вернётся.{% endif %}');">{% csrf_token %}<input type="hidden" name="player" value="{{ l.player_id }}">
-          <button class="small danger" name="op" value="radio_cancel">Отменить запрос</button></form>
-        {% else %}
-        <form method="post" action="{% url 'ls:master_action' game.pk %}">{% csrf_token %}<input type="hidden" name="player" value="{{ l.player_id }}">
-          <button class="small" name="op" value="radio_return">Возвращена</button></form>
-        {% endif %}</div></td></tr>
-    {% empty %}
-    <tr><td colspan="5" class="dim">Запросов и выданных раций нет.</td></tr>
+{% if roster_open %}
+<h2 id="roster">Состав</h2>
+<form method="post" action="{% url 'ls:master_action' game.pk %}" class="panel"
+      onsubmit="return confirm('Изменить состав? Снятые роли удаляются, расписание темноты строится заново.');">
+  {% csrf_token %}<input type="hidden" name="op" value="roster">
+  <div class="roster-pick">
+    {% for r in roster_rows %}
+    <label><input type="checkbox" name="roster" value="{{ r.id }}"{% if r.checked %} checked{% endif %}>
+      <span class="mono rank">{{ r.rank }}</span> {{ r.callsign }}
+      <span class="dim">· {{ r.situation }}{% if r.pair %} · пара: {{ r.pair }}{% endif %}</span></label>
     {% endfor %}
-  </table>
-  <p class="dim" style="font-size:13px;margin-bottom:0">«Выдана» — только когда рация в руках у игрока. «Возвращена» — рация у вас. Отмена платного запроса возвращает один допуск, бесплатного — нет. Выданную рацию не продлить; собрать все на дебрифе.</p>
-</div>
-<div class="radio-grant">
-  <form method="post" action="{% url 'ls:master_action' game.pk %}">
-    {% csrf_token %}<input type="hidden" name="op" value="radio_grant">
-    <select name="player" aria-label="Кому бесплатный запрос рации">
-      {% for p in players %}<option value="{{ p.pk }}">{{ p.callsign }}</option>{% endfor %}
-    </select>
-    <button class="small">Бесплатный запрос рации</button>
-  </form>
-  <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Создать бесплатный запрос рации всем? Это только очередь: каждую выдачу подтверждайте «Выдана» по факту.');">
-    {% csrf_token %}<button class="small" name="op" value="radio_grant_all">Бесплатный запрос рации всем</button>
-  </form>
-  {% if radio_issued %}
-  <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Все выданные рации ({{ radio_issued|length }}) физически собраны?');">
-    {% csrf_token %}<button class="small" name="op" value="radio_return_all">Все рации собраны (дебриф)</button>
-  </form>
-  {% endif %}
-</div>
+  </div>
+  <p class="row" style="margin-bottom:0"><button class="primary">Сохранить состав</button>
+    <span class="dim" style="font-size:13px">Игроков {{ roster_min }}–{{ roster_max }}; номер — место в порядке состава. Менять можно до старта и до первого вызова в темноту. Пол оставшихся ролей сохраняется.</span></p>
+</form>
+{% endif %}
 
 <h2>Темнота</h2>
 {% with ng=dark_schedule|next_group %}{% if ng %}
@@ -114,20 +87,19 @@
 {% endif %}{% endwith %}
 <div class="panel table-wrap" id="dark">
   <table>
-    <tr><th>Вызов</th><th>Группа</th><th>Собрать рации</th><th>Возврат</th></tr>
+    <tr><th>Вызов</th><th>Группа</th><th>Возврат</th></tr>
     {% for d in dark_entries %}
     <tr id="dark-{{ d.pk }}"{% if d.needs_return %} class="away{% if d.overdue %} overdue{% endif %}"{% endif %}><td class="mono">{{ d.created_at|date:"H:i:s" }}</td>
       <td>{% if d.group_no %}№ {{ d.group_no }}: {% endif %}{% for p in d.players_list %}{{ p.callsign }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
-      <td>{% if d.needs_return %}{% for p in d.radio_holders %}<span class="collect">{{ p.callsign }}</span>{% if not forloop.last %}, {% endif %}{% empty %}<span class="dim">—</span>{% endfor %}{% endif %}</td>
       <td>{% if not d.needs_return %}<span class="dim">вернулась {{ d.returned_at|date:"H:i:s" }}</span>{% else %}{% if d.overdue %}<span class="warn-text">окно прошло</span> {% endif %}
-        <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Группа фактически вернулась на посты и выданные ей рации собраны?');">{% csrf_token %}
+        <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Группа фактически вернулась на посты?');">{% csrf_token %}
           <input type="hidden" name="op" value="dark_return"><input type="hidden" name="entry" value="{{ d.pk }}">
-          <button class="small primary">Группа вернулась, рации собраны</button></form>{% endif %}</td></tr>
+          <button class="small primary">Группа вернулась</button></form>{% endif %}</td></tr>
     {% empty %}
-    <tr><td colspan="4" class="dim">В темноту пока никого не отправляли.</td></tr>
+    <tr><td colspan="3" class="dim">В темноту пока никого не отправляли.</td></tr>
     {% endfor %}
   </table>
-  <p class="dim" style="font-size:13px;margin-bottom:0">Подсвеченная строка — группа ещё не отмечена вернувшейся (красная — окно темноты уже прошло). Позывные в «Собрать рации» держат выданную рацию: заберите её руками, затем нажмите кнопку. Таймер рации не закрывает.</p>
+  <p class="dim" style="font-size:13px;margin-bottom:0">Подсвеченная строка — группа ещё не отмечена вернувшейся (красная — окно темноты уже прошло). Отметка возврата открывает возвратную помеху сразу, не дожидаясь конца окна.</p>
 </div>
 {% if dark_schedule %}
 <div class="panel table-wrap">
@@ -142,20 +114,22 @@
           <button class="small{% if g.due %} primary{% endif %}">Вызвать группу</button></form>{% endif %}</td></tr>
     {% endfor %}
   </table>
-  <p class="dim" style="font-size:13px;margin-bottom:0">Расписание из контента. Повторное нажатие группу второй раз не вызывает. Через окно темноты после вызова каждому из группы приходит одна чужая помеха.</p>
+  <p class="dim" style="font-size:13px;margin-bottom:0">Расписание построено под состав этой игры. Повторное нажатие группу второй раз не вызывает. Через окно темноты после вызова (или после отметки возврата) каждому из группы приходит одна чужая помеха.</p>
 </div>
 {% endif %}
+<div class="panel" id="exits">
+  <div class="exits">{% for c in dark_counts %}<span{% if not c.done %} class="none"{% endif %}>{{ c.player.callsign }} <span class="mono">{{ c.done }}/{{ c.planned }}</span></span>{% endfor %}</div>
+  <p style="margin:8px 0 0">Ещё не выходили: {% for p in not_yet %}<strong>{{ p.callsign }}</strong>{% if not forloop.last %}, {% endif %}{% empty %}<span class="dim">все уже были в темноте</span>{% endfor %}.</p>
+  <p class="dim" style="font-size:13px;margin:4px 0 0">Выходы: сколько раз игрок уже был вызван (по расписанию и вручную) / сколько у него по расписанию.</p>
+</div>
 <details class="panel">
   <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer"><strong>Ручная группа</strong></summary>
   <form method="post" action="{% url 'ls:master_action' game.pk %}">
     {% csrf_token %}
     <input type="hidden" name="op" value="dark">
-    {% for f in flights %}
-    <p style="margin:10px 0 4px"><strong>{{ f.flight.name }}</strong></p>
-    <div class="players-pick">
-      {% for p in f.players %}<label><input type="checkbox" name="players" value="{{ p.pk }}"> {{ p.callsign }}</label>{% endfor %}
+    <div class="players-pick" style="margin-top:10px">
+      {% for p in players %}<label><input type="checkbox" name="players" value="{{ p.pk }}"> {{ p.callsign }}</label>{% endfor %}
     </div>
-    {% endfor %}
     <p class="row" style="margin-bottom:0"><button class="primary">Отправить в темноту</button>
       <span class="dim" style="font-size:13px">На постах отмеченных появится вызов. Ничего не выдаётся.</span></p>
   </form>
@@ -165,13 +139,13 @@
 <div class="row" style="margin-bottom:10px">
   <form method="post" action="{% url 'ls:master_action' game.pk %}" onsubmit="return confirm('Выдать допуск к учебному огню всем?');">
     {% csrf_token %}<button name="op" value="fire_all">Допуск к учебному огню всем</button></form>
-  <span class="dim" style="font-size:13px">Правки синхронизации, ошибочных допусков, раций и допусков к огню записываются в журнал (карточка игрока, пульт финала).</span>
+  <span class="dim" style="font-size:13px">Правки синхронизации, ошибочных допусков, пола и допусков к огню записываются в журнал (карточка игрока, пульт финала).</span>
 </div>
 <div class="panel table-wrap">
 <table>
-  <tr><th>Позывной</th><th>Материалы</th><th>Имя</th><th>Пол</th><th>Звено</th><th>Символ</th>
+  <tr><th>Позывной</th><th>Материалы</th><th>Имя</th><th>Пол</th><th>Символ</th>
     <th>Навигация</th><th>Движение</th><th>Части</th><th>Питание</th><th>Восприятие</th><th>Огонь</th>
-    <th>Допуск к огню</th><th>Ошибочные допуски</th><th>Рация</th><th>Внештатных операций</th><th>Архив</th></tr>
+    <th>Допуск к огню</th><th>Ошибочные допуски</th><th>Внештатных операций</th><th>Архив</th></tr>
   {% for p in players %}
   <tr id="p{{ p.pk }}">
     <td><a href="{% url 'ls:master_player' game.pk p.pk %}">{{ p.callsign }}</a></td>
@@ -186,7 +160,6 @@
         </span>
       </form>
     </td>
-    <td>{{ p.flight.name }}</td>
     <td>{% symbol_icon p.symbol 18 %} {{ p.symbol|symbol_name }}</td>
     {% for c in p.sync_cells %}
     <td>
@@ -210,7 +183,6 @@
         <span class="cellv"><button class="small" name="op" value="cards:-1" aria-label="ошибочные допуски {{ p.callsign }} −1">&minus;</button><span class="v mono">{{ p.cards }}</span><button class="small" name="op" value="cards:1" aria-label="ошибочные допуски {{ p.callsign }} +1">+</button></span>
       </form>
     </td>
-    <td>{% if p.radio_status == 'issued' %}<a class="tag open" href="#radio-{{ p.radio_loan.pk }}">выдана</a>{% elif p.radio_status == 'pending' %}<a class="tag closed" href="#radio-{{ p.radio_loan.pk }}">ждёт</a>{% else %}<span class="dim">—</span>{% endif %}</td>
     <td>{{ p.purchase_count }}</td>
     <td>{{ p.archive_count }}</td>
   </tr>
@@ -232,5 +204,5 @@
 </div>
 <p class="dim" style="font-size:13px">Подробно по каждой задаче — в карточке игрока (по позывному). Этап — общий для зала по игровому времени: 1 «Привыкание» до 45-й минуты, 2 «Сбои» до 75-й, 3 «Готовность».</p>
 
-<p class="dim" style="font-size:13px">Пол можно менять в любой момент, но уже выданные пакеты памяти, досье, программы и записи архива не перерисовываются: текст подставляется при выдаче. Записи архива в журнале берут пол на момент показа.</p>
+<p class="dim" style="font-size:13px">Пол можно менять в любой момент: род подставляется при каждом показе, поэтому уже выданные фрагменты, досье и записи архива у всех игроков сразу показываются в новом роде.</p>
 {% endblock %}

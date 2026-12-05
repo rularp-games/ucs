@@ -11,7 +11,6 @@
 <div class="panel ident">
   <div class="grow">
     <div class="callsign">{{ player.callsign }}</div>
-    <div class="dim">{{ player.flight.name }}</div>
   </div>
   <div class="center sym-box">
     {% symbol_icon player.symbol 44 %}
@@ -85,14 +84,10 @@
 <div class="panel res">
   <div class="res-line">
     <span>Ошибочные допуски · Не сброшено: <strong class="mono">{{ player.cards }}</strong></span>
-    {% if radio_status == 'issued' %}<span class="tag open">рация у вас</span>
-    {% elif radio_status == 'pending' %}<span class="tag">рация: ждите мастера</span>{% endif %}
   </div>
-  {% if radio_status == 'pending' %}<p class="radio-wait">Поднимите руку. Дождитесь, пока мастер выдаст рацию.</p>{% endif %}
   <div class="res-links">
     <a class="btn" href="{% url 'ls:codes' %}">Ввести код</a>
     <a class="btn" href="{% url 'ls:cards' %}">Сбои доступа</a>
-    {% if radio_status == 'pending' or radio_status == 'issued' %}<a class="btn" href="{% url 'ls:radio' %}">Рация</a>{% endif %}
   </div>
   <p class="mono dim evade-line">Манёвр «Уклонение»: условие — Движение и Питание от {{ evade_sync }}%. Допуск: {% if evade %}есть{% else %}нет{% endif %}.</p>
 </div>
@@ -131,5 +126,4 @@
   .res-line { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
   .res-links { display: flex; flex-wrap: wrap; gap: 8px; }
   .evade-line { margin: 0; font-size: 13px; }
-  .radio-wait { margin: 0; color: #e5cf8f; font-weight: 600; }
 {% endblock %}

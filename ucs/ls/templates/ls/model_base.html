@@ -19,7 +19,7 @@
   {% if task.extra %}<p class="extra-note" id="extra-note"><strong class="mono">Повышенная ступень.</strong> {{ task.extra_text }}</p>{% endif %}
   {% if short %}<p class="tag" style="display:inline-block">сокращённый вариант</p>{% endif %}
   {% if instruction %}
-  <details class="panel instr" id="instr" data-param="{{ param }}" open>
+  <details class="panel instr" id="instr" data-param="{{ param }}" data-key="{{ param }}:{{ task.stage }}:{{ value }}" open>
     <summary><strong class="mono">Инструкция</strong><span class="dim instr-hint"> — нажмите, чтобы свернуть или развернуть</span></summary>
     <div class="instr-body">{% block instruction %}{% endblock %}</div>
   </details>
@@ -87,9 +87,11 @@
 <script>
 (function () {
   // Инструкция раскрыта в первой задаче ветки; в повторных — свёрнута, чтобы поле было ближе.
+  // Ключ включает этап и уровень: с новым этапом или ступенью в инструкции новые правила, и она
+  // снова раскрыта в первой такой задаче.
   var d = document.getElementById('instr');
   if (!d) return;
-  var key = 'ls-instr-' + d.dataset.param;
+  var key = 'ls-instr-' + d.dataset.key;
   try {
     if (sessionStorage.getItem(key)) d.open = false;
     sessionStorage.setItem(key, '1');
