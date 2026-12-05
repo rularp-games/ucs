@@ -10,8 +10,8 @@
 {% if note %}<div class="panel mono note-line">{{ note|linebreaksbr }}</div>
 {% elif kind == 'fail' %}<div class="panel note-line">
   {% if param == 'nav' %}Проверьте порядок маяков, смещение от названного маяка и точку выхода.
-  {% elif param == 'move' %}Шарик вышел за красные метки. Держите стрелку короче: отпущенная планка выравнивается сама.
-  {% elif param == 'parts' %}Проверьте каждый пункт чек-листа, отметку «Нет на панели» и что остальные тумблеры остались как были.
+  {% elif param == 'move' %}Шарик вышел за красные метки. Отпускайте кнопку раньше. Планка выравнивается сама.
+  {% elif param == 'parts' %}Проверьте чек-лист и отметки «Нет на панели». Остальные тумблеры должны оставаться в исходном положении.
   {% else %}Ответ не совпал с критерием задачи.{% endif %}
   <span class="dim">Проценты не отнимаются.</span></div>{% endif %}
 <div class="panel">
@@ -44,7 +44,7 @@
 <div class="panel flow" id="flow">
   <div class="flow-title">Доступных задач сейчас нет</div>
   {% if flow.waiting %}<p>Перекалибровка: {% for w in flow.waiting %}{{ w.title }} — {{ w.pause }} с{% if not forloop.last %}, {% endif %}{% endfor %}. После паузы работу можно выбрать на посту.</p>{% endif %}
-  {% if flow.rises %}<p>{% if flow.waiting %}Остальные открытые работы на пределе калибровки{% else %}Открытые работы дошли до предела калибровки{% endif %}. Предел поднимется со временем сеанса.{% if not flow.waiting %} Повторять задачи сейчас не нужно.{% endif %}</p>
+  {% if flow.rises %}<p>{% if flow.waiting %}Остальные открытые работы на пределе калибровки{% else %}Открытые работы дошли до предела калибровки{% endif %}. Предел поднимется позже.{% if not flow.waiting %} Повторять задачи сейчас не нужно.{% endif %}</p>
   {% elif not flow.waiting %}<p>Открытые работы выполняет автоматика.</p>{% endif %}
 </div>
 <p class="row">
@@ -54,8 +54,8 @@
 {% endif %}
 {% if flow.exhausted and not flow.stopped %}{% load ls_practice %}{% practice_offer player param as offer %}{% if offer %}
 <div class="panel practice-offer" id="practice-offer">
-  <p>Основной этап по работе «{{ param_title }}» выполнен. Можно продолжить по желанию — это не нужно для допуска
-    и дальнейшего участия; проценты{% if offer.auto %}, автоматика{% endif %} и допуски не меняются.</p>
+  <p>Основной этап по работе «{{ param_title }}» выполнен. Продолжать необязательно для допуска
+    и дальнейшего участия. Проценты{% if offer.auto %}, автоматика{% endif %} и допуски не меняются.</p>
   <a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка «{{ param_title }}»</a>
 </div>
 {% endif %}{% endif %}

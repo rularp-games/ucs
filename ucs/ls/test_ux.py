@@ -157,8 +157,8 @@ class DarkCallTests(UxBase):
         html = self.client.get(reverse('ls:codes')).content.decode()
         self.assertIn('Вызван ваш позывной', html)
         self.assertIn('Код архива', html)
-        self.assertIn('многоразовый', html)
-        self.assertIn('любому числу людей', html)
+        self.assertIn('Его можно вводить повторно', html)
+        self.assertIn('сообщать другим игрокам', html)
         self.assertIn('помните сами', html)
         self.assert_no_old_mechanics(html, 'codes')
 

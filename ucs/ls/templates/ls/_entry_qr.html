@@ -9,7 +9,7 @@
       <p class="mono" style="overflow-wrap:anywhere;word-break:break-all"><a id="entry-qr-url" href="{{ entry.url }}" rel="noreferrer">{{ entry.url }}</a></p>
     </div>
   </div>
-  <p class="dim" style="font-size:13px;margin-bottom:0">Устройство должно быть в той же сети (Wi-Fi), что и сервер игры. QR-код ведёт только на страницу входа: он не входит автоматически и не содержит данных игрока, кодов игры или паролей — сеанс и позывной выбираются на самом устройстве.</p>
+  <p class="dim" style="font-size:13px;margin-bottom:0">Устройство должно быть в той же сети (Wi-Fi), что и сервер игры. QR-код открывает страницу входа. Сеанс и позывной нужно выбрать на устройстве. Данных игрока, кодов игры и паролей в QR-коде нет.</p>
   {% elif entry.status == 'loopback' and entry.source == 'request' %}
   <p style="margin-top:0">QR-код не показан: страница открыта по адресу localhost (127.0.0.1), а он работает только на этом компьютере. Телефон по такому адресу сервер не найдёт.</p>
   <p class="dim" style="font-size:13px;margin-bottom:0">Откройте эту страницу по сетевому адресу компьютера (например, <span class="mono">http://192.168.x.x:порт/ls/</span>){% if not master %} или попросите мастера указать сетевой адрес{% endif %}.</p>

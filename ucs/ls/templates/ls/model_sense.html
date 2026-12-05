@@ -1,6 +1,6 @@
 {% extends "ls/model_base.html" %}
 {% load l10n %}
-{% block instruction %}Масса не видна, но звёзды за ней расступаются: вокруг неё пустота, а по краю пустоты звёзды ярче, кольцом. Найдите пустоту с кольцом и нажмите в её центр.{% if glow %} Край экрана светится с той стороны, откуда давление.{% endif %}{% endblock %}
+{% block instruction %}Масса не видна. Её выдаёт пустота среди звёзд с ярким кольцом по краю. Найдите пустоту с кольцом и нажмите в её центр.{% if glow %} Край экрана светится с той стороны, откуда давление.{% endif %}{% endblock %}
 {% block model_style %}
   .fieldwrap { max-width: 640px; }
   .sky { width: 100%; height: auto; display: block; background: #070b11; border: 1px solid var(--line); border-radius: 4px; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
@@ -30,8 +30,8 @@
 {% if not auto %}
 <div class="panel task-line">
   <div class="mono">Учебное наблюдение.</div>
-  Источник скрыт: оптика его не видит. Отметить, откуда приходит давление, — по следу в звёздах.
-  {% if task.motion %}<br><span class="dim">Два кадра сменяют друг друга: от кадра 1 к кадру 2 источник сдвигается на один такт. Отметить, где он будет через два такта после кадра 2.</span>
+  Оптика не видит источник. Найдите его по следу среди звёзд и отметьте, откуда идёт давление.
+  {% if task.motion %}<br><span class="dim">Два кадра сменяют друг друга: от кадра 1 к кадру 2 источник сдвигается на один такт. Отметьте, где он будет через два такта после кадра 2.</span>
   {% elif need > 1 %}<br><span class="dim">Источников давления: {{ need }}.</span>{% endif %}
   {% if task.flash %}<br><span class="dim">Поле видно {{ task.flash }} с.</span>{% endif %}
 </div>

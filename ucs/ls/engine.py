@@ -407,7 +407,7 @@ def gen_nav(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> di
                              f'Точка выхода: от маяка 3 — {offset_text(dx, dy)}.')
         elif short:
             exit_cell = beacons[0]
-            exit_text = 'Клетка найденного маяка и есть точка выхода.'
+            exit_text = 'Точка выхода находится в клетке найденного маяка.'
         elif t == 0:
             exit_cell = rng.choice([(c, r) for c in range(NAV_COLS) for r in range(NAV_ROWS)
                                     if (c, r) not in beacons])
@@ -437,8 +437,8 @@ def gen_nav(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> di
             'extra': True,
             # Клетки маяков карточек на 75%: для проверки и журнала, в HTML не выводятся.
             'anchors': [cell_label(c, r) for c, r in anchors],
-            'extra_text': ('Маяков на карточках два, точка выхода — ровно посередине между ними: '
-                           'найдите оба маяка и отсчитайте середину по столбцам и по строкам.' if short else
+            'extra_text': ('На карточках два маяка. Точка выхода ровно посередине между ними. '
+                           'Найдите оба маяка и отсчитайте середину по столбцам и по строкам.' if short else
                            'Третий маяк молчит: его клетка — ровно посередине между маяками 1 и 2 '
                            '(по столбцам и по строкам). Нажмите её третьей, затем точку выхода.'),
         })
@@ -989,9 +989,9 @@ def gen_parts(seed: int, level: int, stage_no: int = 1, hall: int = 0, extra: bo
     if extra:
         task.update({
             'extra': True,
-            'extra_text': ('В чек-листе групповой пункт, например «все створки, кроме створки 2: закрыть»: '
-                           'выставить так все тумблеры этого вида, а названный после «кроме» '
-                           'оставить как есть. Он стоит наоборот: не задевайте его.'),
+            'extra_text': ('В чек-листе есть общий пункт, например «все створки, кроме створки 2: закрыть». '
+                           'Выставьте так все тумблеры этого вида, а названный после «кроме» '
+                           'оставьте как есть. Он стоит в противоположном положении.'),
         })
     return task
 
@@ -1225,8 +1225,8 @@ def gen_sense(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> 
     if extra:
         task.update({
             'extra': True,
-            'extra_text': ('Источников давления два, и они рядом: их пустоты сливаются в одно вытянутое '
-                           'кольцо, как восьмёрка. Отметьте центр каждой половины — два нажатия.'
+            'extra_text': ('Два источника давления стоят рядом. Пустоты вокруг них сливаются в вытянутое '
+                           'кольцо в форме восьмёрки. Нажмите в центр каждой половины, всего два нажатия.'
                            + (' Пустота без яркого кольца — ложная.' if row['false'] else '')),
         })
     return task
@@ -1483,8 +1483,8 @@ def gen_fire(seed: int, level: int, stage_no: int = 1, extra: bool = False) -> d
     if extra:
         task.update({
             'extra': True,
-            'extra_text': (f'Новый признак — дальность: у каждой цели подписано «дальн.» в километрах. '
-                           f'Чужой — только если дальность не больше {criteria["range"]} км и сходятся '
+            'extra_text': (f'Новый признак: дальность. Она указана у каждой цели в километрах, рядом с «дальн.». '
+                           f'Цель считается чужой, только если дальность не больше {criteria["range"]} км и совпадают '
                            f'все прежние признаки.'
                            + (' Отклоняя по дальности, нажмите «Отклонить: дальность».' if short else '')),
         })
@@ -1702,10 +1702,10 @@ def gen_energy(seed: int, level: int, stage_no: int = 1, extra: bool = False) ->
             a, b = task['links'][0]
             task.update({
                 'extra': True,
-                'extra_text': (f'В сцене связка: {ENERGY_TITLES[a]} не ниже уровня «{ENERGY_TITLES[b]}» '
+                'extra_text': (f'Связка подсистем: {ENERGY_TITLES[a]} не ниже уровня «{ENERGY_TITLES[b]}» '
                                f'({_link_reason(a, b)}). '
                                + ('Сверяйте её в каждой готовой раскладке вместе с шиной и теплом.' if t >= 3 else
-                                  'Она стоит в списке требований сцены и проверяется вместе с ними.')),
+                                  'Эта связка входит в требования сцены.')),
             })
         return task
     raise RuntimeError('не удалось собрать задачу «Контура»')
@@ -1716,9 +1716,9 @@ def _link_reason(a: str, b: str) -> str:
 
 
 ENERGY_VIOLATION_TEXT = {
-    'power_low': 'Шина {power} ниже нижней границы {floor}.',
-    'power_high': 'Шина {power} выше бюджета {budget}.',
-    'heat': 'Тепло {heat} при допустимом {limit}.',
+    'power_low': 'Нагрузка шины {power}, минимум {floor}.',
+    'power_high': 'Нагрузка шины {power}, лимит {budget}.',
+    'heat': 'Тепло {heat}, допустимо {limit}.',
 }
 
 
@@ -1730,7 +1730,7 @@ def energy_note(task: dict, answer: str) -> str:
     else:
         levels = parse_energy_answer(answer, len(task['systems']))
     if levels is None or not all(0 <= v <= ENERGY_MAX_LEVEL for v in levels):
-        return 'Раскладка не прочитана.'
+        return 'Не удалось прочитать раскладку.'
     totals = energy_eval(task, levels)
     if not totals['violations']:
         return ''

@@ -353,7 +353,7 @@
     if (s.in_dark && (page === 'post' || page === 'codes')) store(SEEN, String(s.dark_id));
     var list = [];
     // Внеигровая пауза мастера и её снятие видны на любой странице, включая экран выбора.
-    if (s.paused) list.push(item('warn', 'Пауза сеанса: часы стоят, работы и операции с допусками ждут. Уже выданное можно читать.'));
+    if (s.paused) list.push(item('warn', 'Пауза сеанса. Часы остановлены, работы и операции с допусками недоступны. Полученные записи можно читать.'));
     else if (resumed) list.push(item('', 'Сеанс продолжен.', null, 'Обновить'));
     if (page === 'post') {
       var changed = s.post !== base.post || s.dark_id !== base.dark_id || s.phase !== base.phase ||
@@ -388,7 +388,7 @@
       .then(function (s) { fails = 0; apply(s); })
       .catch(function () {
         fails += 1;
-        if (fails >= 2) render([item('warn', 'Нет ответа сервера. Это техническая неполадка: обновите страницу или поднимите руку.', null, 'Обновить')]);
+        if (fails >= 2) render([item('warn', 'Нет ответа сервера. Обновите страницу или поднимите руку.', null, 'Обновить')]);
       });
   }
   poll();

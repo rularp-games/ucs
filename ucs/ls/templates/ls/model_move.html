@@ -59,7 +59,7 @@
   {% csrf_token %}
   <input type="hidden" name="record" id="record" value="">
   <button type="button" class="primary" id="start">Начать</button>
-  <span class="mono dim" id="state">После «Начать» — отсчёт 3-2-1: успейте положить пальцы на ← и →.</span>
+  <span class="mono dim" id="state">Нажмите «Начать». За время отсчёта 3-2-1 положите пальцы на ← и →.</span>
 </form>
 {{ task.physics|json_script:"move-physics" }}
 {% endif %}

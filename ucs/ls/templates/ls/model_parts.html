@@ -1,6 +1,6 @@
 {% extends "ls/model_base.html" %}
 {% load l10n %}
-{% block instruction %}Выполните чек-лист. Остальные положения не менять. Пункт с названием функции раскрывается по справочнику функций.{% if task.marks %} Если тумблера из пункта на панели нет, отметьте пункт «Нет на панели».{% endif %}{% if task.flip %} Тумблер вне чек-листа может сам сменить положение — верните его.{% endif %}{% endblock %}
+{% block instruction %}Выполните чек-лист. Остальные тумблеры не трогайте. Что делает каждая функция, указано в справочнике функций.{% if task.marks %} Если тумблера из пункта на панели нет, отметьте пункт «Нет на панели».{% endif %}{% if task.flip %} Тумблер вне чек-листа может сам сменить положение — верните его.{% endif %}{% endblock %}
 {% block model_style %}
   .checkpanel { position: sticky; top: 0; z-index: 5; box-shadow: 0 6px 12px rgba(0,0,0,.45); }
   .checklist { list-style: none; margin: 0; padding: 0; counter-reset: item; }
@@ -46,7 +46,7 @@
 {% if not auto %}
 <div class="panel checkpanel">
   <div class="mono dim" style="margin-bottom:6px">Чек-лист</div>
-  {% if not instruction %}<p class="rules" id="parts-rules">Остальные тумблеры не трогать.{% if task.marks %} Тумблера из пункта нет на панели — отметьте пункт «Нет на панели», иначе задача не засчитана.{% endif %}{% if task.flip %} Тумблер вне чек-листа может сам сменить положение — верните его.{% endif %}</p>{% endif %}
+  {% if not instruction %}<p class="rules" id="parts-rules">Остальные тумблеры не трогать.{% if task.marks %} Если тумблера нет, отметьте пункт «Нет на панели». Без этой отметки задача не засчитается.{% endif %}{% if task.flip %} Тумблер вне чек-листа может сам сменить положение — верните его.{% endif %}</p>{% endif %}
   <ol class="checklist" id="checklist">
     {% for item in checklist %}<li data-n="{{ item.index }}"><span class="text">{{ item.label }}</span>{% if task.marks %}<button type="button" class="mark" aria-pressed="false">Нет на панели</button>{% endif %}</li>{% endfor %}
   </ol>

@@ -17,7 +17,7 @@ from .test_ux import UxBase
 from .tests import at_minute
 
 TEMPLATES = Path(__file__).resolve().parent / 'templates' / 'ls'
-NOTICE = 'Обнаружены ошибочные записи журнала. Пожалуйста, сообщите о них в координационный центр.'
+NOTICE = 'В журнале найдены ошибочные записи. Сообщите о них в координационный центр.'
 
 
 def main_html(response) -> str:
@@ -176,7 +176,7 @@ class NextTaskTests(FlowBase):
         self.assert_no_task_links(response)
         html = main_html(response)
         self.assertIn('Доступных задач сейчас нет', html)
-        self.assertIn('Предел поднимется со временем сеанса.', html)
+        self.assertIn('Предел поднимется позже.', html)
         self.assertIn(f'href="{reverse("ls:post")}"', html)
         self.assertIn(f'href="{reverse("ls:known")}"', html)
 
@@ -242,7 +242,7 @@ class JournalNoticeTests(FlowBase):
         html = main_html(response)
         self.assertIn('Системное уведомление', html)
         self.assertIn(NOTICE, html)
-        self.assertIn('Читать не обязательно; записи не пропадают.', html)
+        self.assertIn('Читать не обязательно. Записи не пропадают.', html)
         self.assertLess(html.index(NOTICE), html.index('Читать не обязательно'))
 
     def test_notice_has_no_request_button_or_channel(self):

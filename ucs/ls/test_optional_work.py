@@ -346,7 +346,7 @@ class EntryTests(PracticeBase):
         self.assertIn('id="practice"', html)
         self.assertIn(self.url('nav'), html)
         self.assertNotIn(self.url('move'), html)
-        self.assertIn('не нужно\n    для допуска и дальнейшего участия', html)
+        self.assertIn('Они не нужны\n    для допуска и дальнейшего участия', html)
         self.assertNotIn('id="practice" open', html)                        # есть обычная работа
         nxt = html.split('Следующая операция', 1)[1].split('</a>', 1)[0]
         self.assertIn(reverse('ls:model', args=['move']), nxt)

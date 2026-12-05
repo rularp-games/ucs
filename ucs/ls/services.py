@@ -177,7 +177,7 @@ def stage_of(game: Game, now=None) -> int:
     return engine.stage(game.game_minutes(now))
 
 
-WAITING = Outcome(LEVEL_WARN, 'Ожидание сеанса. Работы, коды и допуски — после начала сеанса.')
+WAITING = Outcome(LEVEL_WARN, 'Ожидание сеанса. Работы, коды и допуски откроются после его начала.')
 MANUAL = Outcome(LEVEL_WARN, 'Ручной режим: работы, коды и допуски закрыты.')
 
 
@@ -914,7 +914,7 @@ def finale_confirm(player: Player, key: str, phase: str, revision, now=None) -> 
         if game_paused(player.game):
             return PAUSED
         if finale.phase != 'locked':
-            return Outcome(LEVEL_WARN, 'Подтверждение возможно только после фиксации выбора.')
+            return Outcome(LEVEL_WARN, 'Подтвердить действие можно только после фиксации выбора.')
         if not _check_fresh(finale, phase, revision):
             return STALE
         claim = FinaleClaim.objects.select_for_update().filter(player=player).first()
@@ -927,7 +927,7 @@ def finale_confirm(player: Player, key: str, phase: str, revision, now=None) -> 
         claim.confirmed_at = now
         claim.save(update_fields=['confirmed_at'])
         _log(player.game, f'{player.callsign}: подтверждено ({claim_text(claim)})', player, now)
-        return Outcome(LEVEL_OK, 'Подтверждено. До разрешения подтверждение можно отозвать.')
+        return Outcome(LEVEL_OK, 'Подтверждено. До исполнения подтверждение можно отозвать.')
 
 
 def finale_revoke(player: Player, phase: str, revision, now=None) -> Outcome:
@@ -938,7 +938,7 @@ def finale_revoke(player: Player, phase: str, revision, now=None) -> Outcome:
         if game_paused(player.game):
             return PAUSED
         if finale.phase != 'locked':
-            return Outcome(LEVEL_WARN, 'Отозвать можно только до разрешения, после фиксации выбора.')
+            return Outcome(LEVEL_WARN, 'Отозвать подтверждение можно после фиксации выбора, до исполнения.')
         if not _check_fresh(finale, phase, revision):
             return STALE
         claim = FinaleClaim.objects.select_for_update().filter(player=player).first()

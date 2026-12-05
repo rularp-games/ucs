@@ -319,7 +319,7 @@ class LoginEntryTests(TestCase):
         self.assertEqual(qr_url_in(html), url)
         self.assertIn(f'<a id="entry-qr-url" href="{url}" rel="noreferrer">{url}</a>', html)
         self.assertIn('той же сети', html)
-        self.assertIn('не входит автоматически', html)
+        self.assertIn('Сеанс и позывной нужно выбрать на устройстве.', html)
         return html
 
     def assert_no_qr(self, response):

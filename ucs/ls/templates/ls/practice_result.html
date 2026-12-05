@@ -6,8 +6,8 @@
 {% elif kind == 'miss' %}<div class="big-result practice-miss" id="practice-kind">Ответ не совпал с условием</div>
 {% else %}<div class="big-result practice-miss" id="practice-kind">Ответ не распознан</div>{% endif %}
 {% if note %}<div class="panel mono note-line">{{ note|linebreaksbr }}</div>
-{% elif kind == 'miss' %}<div class="panel note-line">Сверьте ответ с новым правилом задачи — оно написано над полем.</div>
-{% elif kind == 'empty' %}<div class="panel note-line">Отправка пустая или повреждённая: ответ не проверялся.</div>{% endif %}
+{% elif kind == 'miss' %}<div class="panel note-line">Проверьте ответ по новому правилу над полем.</div>
+{% elif kind == 'empty' %}<div class="panel note-line">Ответ пустой или повреждён. Проверка не выполнена.</div>{% endif %}
 <div class="panel" id="practice-state">
   <div class="row"><span class="grow">Синхронизация</span><span class="mono">{{ value }}%</span></div>
   <div class="bar {{ mode }}" style="margin-top:8px"><i style="width:{{ value }}%"></i></div>

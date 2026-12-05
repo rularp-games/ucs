@@ -5,7 +5,7 @@
 {% if games %}
 <form method="post" class="panel" style="max-width:440px" id="login-form">
   {% csrf_token %}
-  {% if error %}<p class="warn-text" role="alert">{{ error }} Выберите сеанс и свой позывной из списков ещё раз; не выходит — поднимите руку.</p>{% endif %}
+  {% if error %}<p class="warn-text" role="alert">{{ error }} Выберите сеанс и свой позывной ещё раз. Если не получается, поднимите руку.</p>{% endif %}
   <label class="field" for="login-game">Сеанс
   <select id="login-game" name="game_id" required>
     <option value="">— выберите сеанс —</option>
@@ -21,7 +21,7 @@
   <button class="primary" id="login-submit" style="width:100%">Войти</button>
 </form>
 {% if games|length > 1 %}<noscript><div class="panel" style="max-width:440px">
-  <p class="dim" style="margin-top:0">Без JavaScript список игроков обновляется так: откройте свой сеанс.</p>
+  <p class="dim" style="margin-top:0">Чтобы обновить список игроков без JavaScript, откройте свой сеанс.</p>
   {% for g in games %}<p><a class="btn" href="?game={{ g.pk }}">{{ g.title }} — №{{ g.pk }}</a></p>{% endfor %}
 </div></noscript>{% endif %}
 {{ roster|json_script:"login-roster" }}

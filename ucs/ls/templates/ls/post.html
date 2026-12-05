@@ -31,10 +31,10 @@
   <a class="btn primary go" href="{% url 'ls:model' works.next.key %}">
     <span>{{ works.next.title }} · {{ works.next.model }}</span><span class="pct">{{ works.next.value }}%</span>
   </a>
-  {% if works.open|length > 1 %}<p class="dim" style="margin:8px 0 0">Можно выбрать любую открытую работу ниже — порядок не важен.</p>{% endif %}
+  {% if works.open|length > 1 %}<p class="dim" style="margin:8px 0 0">Можно выбрать любую открытую работу ниже. Порядок не важен.</p>{% endif %}
   {% elif works.all_capped %}
   <div class="next-title">Предел этапа</div>
-  <p style="margin-bottom:0">Открытые работы дошли до предела калибровки. Предел поднимется со временем сеанса; повторять задачи сейчас не нужно.</p>
+  <p style="margin-bottom:0">Открытые работы дошли до предела калибровки. Предел поднимется позже. Повторять задачи сейчас не нужно.</p>
   {% else %}
   <div class="next-title">Операций нет</div>
   <p style="margin-bottom:0">Открытые работы выполняет автоматика.</p>
@@ -67,8 +67,8 @@
 {% if practice_rows %}
 <details class="panel practice" id="practice"{% if not works.next %} open{% endif %}>
   <summary><span class="mono">Дополнительная работа</span><span class="dim"> · по желанию</span></summary>
-  <p>Основной этап по этим работам выполнен. Можно продолжить калибровку задачами с новым правилом — это не нужно
-    для допуска и дальнейшего участия. Проценты, автоматика и допуски не меняются; бросить можно в любой момент.</p>
+  <p>Основной этап по этим работам выполнен. По желанию можно решать задачи с новым правилом. Они не нужны
+    для допуска и дальнейшего участия. Проценты, автоматика и допуски не меняются. Закончить можно в любой момент.</p>
   <div class="practice-links">
     {% for p in practice_rows %}<a class="btn" href="{% url 'ls:practice' p.key %}">{{ p.title }}<span class="dim"> · {% if p.auto %}автоматика{% else %}предел этапа{% endif %}</span></a>{% endfor %}
   </div>

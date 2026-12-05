@@ -3525,8 +3525,8 @@ class EnergyGenerationTests(SimpleTestCase):
     def test_note_names_violation(self):
         task = engine.gen_energy(11, 0, 1)
         high = ','.join(['3'] * len(task['systems']))
-        self.assertRegex(engine.energy_note(task, high), r'Шина \d+ выше бюджета|Тепло|требование')
-        self.assertEqual(engine.energy_note(task, 'мусор'), 'Раскладка не прочитана.')
+        self.assertRegex(engine.energy_note(task, high), r'Нагрузка шины \d+, лимит|Тепло|требование')
+        self.assertEqual(engine.energy_note(task, 'мусор'), 'Не удалось прочитать раскладку.')
 
 
 class EnergyContextTests(TestCase):

@@ -8,14 +8,14 @@
 </div>
 <div class="bar {{ mode }}" style="margin:8px 0 14px"><i style="width:{{ value }}%"></i></div>
 {% if auto %}
-  <div class="panel auto mono">Автоматика<div class="dim" style="font-size:14px;margin-top:8px">Действий не требуется.</div></div>
-  <p class="practice-offer" id="practice-offer"><a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка</a> <span class="dim">по желанию: не нужна для допуска и участия, автоматика сохраняется.</span></p>
+  <div class="panel auto mono">Автоматика<div class="dim" style="font-size:14px;margin-top:8px">Ничего делать не нужно.</div></div>
+  <p class="practice-offer" id="practice-offer"><a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка</a> <span class="dim">по желанию. Для допуска и участия не нужна. Автоматика сохраняется.</span></p>
 {% else %}
   {% if practice %}
   <div class="practice-note" id="practice-note"><strong class="mono">Дополнительная калибровка.</strong> {{ practice_intro }}</div>
   {% endif %}
   {% if capped %}<p class="cap-note mono">Предел калибровки на этом этапе: процент сейчас не растёт. Задачу можно пройти для тренировки или выбрать другую работу.</p>
-  <p class="practice-offer" id="practice-offer"><a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка</a> <span class="dim">по желанию: задачи с новым правилом, без процентов и последствий.</span></p>{% endif %}
+  <p class="practice-offer" id="practice-offer"><a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка</a> <span class="dim">по желанию. Задачи с новым правилом, без процентов и последствий.</span></p>{% endif %}
   {% if task.extra %}<p class="extra-note" id="extra-note"><strong class="mono">Повышенная ступень.</strong> {{ task.extra_text }}</p>{% endif %}
   {% if short %}<p class="tag" style="display:inline-block">сокращённый вариант</p>{% endif %}
   {% if instruction %}
@@ -33,7 +33,7 @@
       <button>Другая задача</button>
     </form>
     <a class="btn" href="{% url 'ls:post' %}">Завершить и вернуться к посту</a>
-    <p class="dim">Без отказа и без последствий: проценты и допуски не меняются.</p>
+    <p class="dim">Проценты и допуски сохраняются. Это не считается отказом.</p>
   </div>
   {% else %}
   <details class="refuse-box noprint keep-off">

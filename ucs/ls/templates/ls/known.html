@@ -5,9 +5,9 @@
 <h2>Журнал необработанных фрагментов</h2>
 <div class="sys-alert mono" id="sys-alert" role="status">
   <span class="sys-label">Системное уведомление</span>
-  <p>Обнаружены ошибочные записи журнала. Пожалуйста, сообщите о них в координационный центр.</p>
+  <p>В журнале найдены ошибочные записи. Сообщите о них в координационный центр.</p>
 </div>
-<p class="dim mono note">Посторонние данные. Источник не подтверждён. Обработка не выполнялась. Читать не обязательно; записи не пропадают.</p>
+<p class="dim mono note">Посторонние данные. Источник не подтверждён. Данные не обработаны. Читать не обязательно. Записи не пропадают.</p>
 {% if new_count %}<p class="new-top" id="new"><span class="tag new-tag">новое</span> Непрочитанных записей: {{ new_count }}. Они отмечены ниже.</p>{% endif %}
 {% for s in sections %}{% with n=s|item_count fresh=s|new_count %}{% if n %}
 <details class="sec" id="{{ s.key }}"{% if fresh or s.key == 'self' %} open{% endif %}>
