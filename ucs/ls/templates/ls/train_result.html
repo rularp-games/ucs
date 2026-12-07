@@ -1,0 +1,25 @@
+{% extends "ls/base.html" %}
+{% block title %}Итог · {{ param_title }} · тренировка{% endblock %}
+{% block content %}
+<h2>{{ param_title }} · {{ model_title }} · тренировка</h2>
+{% if kind == 'done' %}<div class="big-result practice-done" id="train-kind">Условие выполнено</div>
+{% elif kind == 'miss' %}<div class="big-result practice-miss" id="train-kind">Ответ не совпал с условием</div>
+{% else %}<div class="big-result practice-miss" id="train-kind">Ответ не распознан</div>{% endif %}
+{% if note %}<div class="panel mono note-line">{{ note|linebreaksbr }}</div>
+{% elif kind == 'miss' %}<div class="panel note-line">Проверьте ответ по условию задачи.</div>
+{% elif kind == 'empty' %}<div class="panel note-line">Ответ пустой или повреждён. Проверка не выполнена.</div>{% endif %}
+<p class="mono dim">Ступень {{ settings.level }}%, этап «{{ stage_title }}»{% if settings.extra %}, повышенная ступень{% endif %}. Тренировка ничего не записывает.</p>
+<p class="row">
+  <a class="btn primary" id="train-again" href="{% url 'ls:train_model' param %}">Ещё задача</a>
+  <a class="btn" href="{% url 'ls:train' %}">Другая работа</a>
+</p>
+{% endblock %}
+{% block style %}
+  .note-line { border-color: var(--line); color: var(--ink); }
+  .practice-done { color: var(--ok); }
+  .practice-miss { color: var(--ink); }
+  .big-result { overflow-wrap: anywhere; }
+  @media (max-width: 600px) {
+    p.row > .btn { flex: 1 1 100%; }
+  }
+{% endblock %}

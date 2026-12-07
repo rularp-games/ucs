@@ -173,6 +173,7 @@
         {% if help_url %}<a href="{{ help_url }}"{% if active == 'help' %} class="on"{% endif %}>Справка</a>{% endif %}
       {% else %}
         <a href="{% url 'ls:login' %}"{% if active == 'login' %} class="on"{% endif %}>Вход</a>
+        <a href="{% url 'ls:train' %}"{% if active == 'train' %} class="on"{% endif %}>Тренировка</a>
         {% if help_url %}<a href="{{ help_url }}"{% if active == 'help' %} class="on"{% endif %}>Справка</a>{% endif %}
       {% endif %}
     {% endblock %}

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import live, practice, views
+from . import live, practice, train, views
 
 app_name = 'ls'
 
@@ -8,6 +8,8 @@ urlpatterns = [
     path('', views.login_view, name='login'),
     path('logout/', views.logout_view, name='logout'),
     path('help/', views.help_view, name='help'),
+    path('train/', train.train_index, name='train'),
+    path('train/<str:param>/', train.train, name='train_model'),
     path('post/', views.post, name='post'),
     path('post/state/', views.post_state, name='post_state'),
     path('post/model/<str:param>/', views.model, name='model'),

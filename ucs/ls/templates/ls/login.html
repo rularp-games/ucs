@@ -33,6 +33,7 @@
 {% endif %}
 {% if entry %}{% include "ls/_entry_qr.html" with entry=entry master=False %}{% endif %}
 {% url 'ls:help' as help_url %}{% if help_url %}<p><a class="btn" href="{{ help_url }}">Справка: как устроен пост и безопасность</a></p>{% endif %}
+<p><a class="btn" href="{% url 'ls:train' %}">Тренировка: задачи без входа и вне игры</a></p>
 {% endblock %}
 {% block script %}{% if games %}
 <script>

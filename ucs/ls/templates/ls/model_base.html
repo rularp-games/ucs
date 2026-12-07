@@ -1,10 +1,10 @@
 {% extends "ls/base.html" %}
-{% block title %}{{ param_title }} · {{ model_title }}{% if practice %} · дополнительно{% endif %}{% endblock %}
+{% block title %}{{ param_title }} · {{ model_title }}{% if practice %} · дополнительно{% elif train %} · тренировка{% endif %}{% endblock %}
 {% block content %}
 <div class="model-head">
   <h2 class="grow" style="margin:0">{{ param_title }} · {{ model_title }}</h2>
   <span class="mono dim">{{ value }}%</span>
-  <a class="btn" href="{% url 'ls:post' %}">К посту</a>
+  {% if train %}<a class="btn" href="{% url 'ls:train' %}">Другая работа</a>{% else %}<a class="btn" href="{% url 'ls:post' %}">К посту</a>{% endif %}
 </div>
 <div class="bar {{ mode }}" style="margin:8px 0 14px"><i style="width:{{ value }}%"></i></div>
 {% if auto %}
@@ -13,6 +13,8 @@
 {% else %}
   {% if practice %}
   <div class="practice-note" id="practice-note"><strong class="mono">Дополнительная калибровка.</strong> {{ practice_intro }}</div>
+  {% elif train %}
+  <div class="practice-note" id="train-note"><strong class="mono">Тренировка.</strong> Вне игры: ответ проверяется, но никуда не записывается. Ступень {{ value }}%, этап «{{ stage_title }}».</div>
   {% endif %}
   {% if capped %}<p class="cap-note mono">Предел калибровки на этом этапе: процент сейчас не растёт. Задачу можно пройти для тренировки или выбрать другую работу.</p>
   <p class="practice-offer" id="practice-offer"><a class="btn" href="{% url 'ls:practice' param %}">Дополнительная калибровка</a> <span class="dim">по желанию. Задачи с новым правилом, без процентов и последствий.</span></p>{% endif %}
@@ -34,6 +36,15 @@
     </form>
     <a class="btn" href="{% url 'ls:post' %}">Завершить и вернуться к посту</a>
     <p class="dim">Проценты и допуски сохраняются. Это не считается отказом.</p>
+  </div>
+  {% elif train %}
+  <div class="practice-leave noprint keep-off" id="train-leave">
+    <form method="post" action="{% url 'ls:train_model' param %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="skip">
+      <button>Другая задача</button>
+    </form>
+    <a class="btn" href="{% url 'ls:train' %}">Выбрать другую работу</a>
   </div>
   {% else %}
   <details class="refuse-box noprint keep-off">
@@ -99,7 +110,7 @@
 })();
 </script>
 {% endif %}
-{% if practice %}
+{% if practice_id %}
 <script>
 (function () {
   // Номер задачи дополнительной работы уходит с ответом: сервер сверяет его с выданной задачей,

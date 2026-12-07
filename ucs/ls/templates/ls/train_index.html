@@ -1,0 +1,57 @@
+{% extends "ls/base.html" %}
+{% block title %}Тренировка · Потеряно соединение со спутниками{% endblock %}
+{% block content %}
+<h2>Тренировка</h2>
+<p class="dim">Задачи тех же шести работ, что на посту. Вход не нужен, игра не идёт: ответ проверяется, но никуда не записывается.</p>
+
+<form class="panel train-set" method="get" action="{% url 'ls:train' %}" id="train-set">
+  <input type="hidden" name="set" value="1">
+  <fieldset>
+    <legend class="mono dim">Ступень</legend>
+    <div class="choice">
+      {% for v in levels %}<label><input type="radio" name="level" value="{{ v }}"{% if v == settings.level %} checked{% endif %}> {{ v }}%</label>{% endfor %}
+    </div>
+    <p class="dim hint">0–25% — с инструкцией, 50% — полная задача, 75% — сокращённая.</p>
+  </fieldset>
+  <fieldset>
+    <legend class="mono dim">Этап</legend>
+    <div class="choice">
+      {% for n, title in stages %}<label><input type="radio" name="stage" value="{{ n }}"{% if n == settings.stage %} checked{% endif %}> {{ title }}</label>{% endfor %}
+    </div>
+    <p class="dim hint">На «Сбоях» и «Готовности» появляются неисправности и усложнения, как в игре.</p>
+  </fieldset>
+  <label class="extra"><input type="checkbox" name="extra" value="1"{% if settings.extra %} checked{% endif %}> Повышенная ступень: одно новое правило в задаче (для 50–75% на «Привыкании» и «Сбоях»)</label>
+  <button class="primary" id="train-apply">Применить</button>
+</form>
+
+<h2>Работа</h2>
+<div class="works">
+  {% for w in works %}<a class="btn work" href="{% url 'ls:train_model' w.key %}"><span>{{ w.title }}</span><span class="dim sub">{{ w.model }}</span></a>{% endfor %}
+</div>
+{% endblock %}
+{% block style %}
+  .train-set fieldset { border: 0; margin: 0 0 12px; padding: 0; }
+  .train-set legend { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 6px; padding: 0; }
+  .choice { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choice label { display: inline-flex; align-items: center; gap: 8px; min-height: var(--touch); padding: 6px 14px;
+    border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; }
+  .choice label.is-checked { border-color: var(--accent); background: #12263a; }
+  .hint { font-size: 13px; margin: 6px 0 0; }
+  .extra { display: flex; align-items: center; gap: 10px; min-height: var(--touch); margin: 4px 0 12px; cursor: pointer; }
+  #train-apply[hidden] { display: none; }
+  .works { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .work { flex-direction: column; align-items: flex-start; gap: 2px; min-height: 64px; text-align: left; }
+  .work .sub { font-size: 13px; }
+{% endblock %}
+{% block script %}
+<script>
+(function () {
+  // Настройки применяются сразу при выборе; кнопка остаётся для страницы без JavaScript.
+  var form = document.getElementById('train-set');
+  if (!form) return;
+  form.addEventListener('change', function () { form.submit(); });
+  var apply = document.getElementById('train-apply');
+  if (apply) apply.hidden = true;
+})();
+</script>
+{% endblock %}
