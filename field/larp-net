@@ -7,23 +7,96 @@
 #   larp-net down     выключить
 #   larp-net status   состояние и выданные адреса
 #   larp-net reset    перезагрузить драйвер карты, если она зависла
+#   larp-net watch    следить за линком: когда он вернулся, сбросить карту и включить сеть
 #
-# Переменные: LARP_IF (интерфейс, по умолчанию enp0s31f6),
-#             LARP_ADDR (адрес ноутбука, по умолчанию 10.42.0.1/24).
+# Интерфейс точки up находит сам: физический Ethernet с линком и без адреса из другой
+# сети (подключение к домашнему роутеру не трогается). Если таких несколько, слушает
+# каждый и берёт тот, где точка шлёт DHCP-запросы или ищет контроллер Omada.
+# down, status, reset и watch работают с интерфейсом, на котором larp_net включена или
+# включалась последней.
+#
+# Переменные: LARP_IF (задать интерфейс вручную),
+#             LARP_ADDR (адрес ноутбука, по умолчанию 10.42.0.1/24),
+#             LARP_STABLE (для watch: сколько секунд линк должен продержаться, по умолчанию 10).
 set -euo pipefail
 
 CON=larp_net
-IFACE=${LARP_IF:-enp0s31f6}
 ADDR=${LARP_ADDR:-10.42.0.1/24}
 IP=${ADDR%/*}
 DNSMASQ_CONF=/etc/NetworkManager/dnsmasq-shared.d/larp_net.conf
-LEASES=/var/lib/NetworkManager/dnsmasq-${IFACE}.leases
+IFACE=
+
+active_iface() {
+  nmcli -t -f NAME,DEVICE con show --active | awk -F: -v c="$CON" '$1 == c {print $2; exit}'
+}
+
+profile_iface() {
+  nmcli -g connection.interface-name con show "$CON" 2>/dev/null || true
+}
+
+# Физические проводные интерфейсы с линком, на которых нет IPv4 от другой сети.
+candidates() {
+  local d n active
+  active=$(active_iface)
+  for d in /sys/class/net/*; do
+    n=${d##*/}
+    [[ -e $d/device && ! -e $d/wireless && $(cat "$d/type") == 1 ]] || continue
+    [[ $(cat "$d/carrier" 2>/dev/null) == 1 ]] || continue
+    if [[ $n != "$active" ]] && ip -4 -o addr show dev "$n" | grep -q ' inet '; then
+      continue
+    fi
+    echo "$n"
+  done
+}
+
+# Слышна ли на интерфейсе точка: DHCP-запросы или поиск контроллера Omada (UDP 29810).
+hears_ap() {
+  sudo timeout "${2:-15}" tcpdump -i "$1" -c 1 -nn 'udp dst port 67 or udp dst port 29810' \
+    >/dev/null 2>&1
+}
+
+detect_iface() {
+  local list=() n found=()
+  mapfile -t list < <(candidates)
+  case ${#list[@]} in
+    0)
+      echo "Не нашёл Ethernet с линком для точки. Проверьте кабель и питание инжектора" >&2
+      echo "или задайте интерфейс: LARP_IF=<имя> larp-net up" >&2
+      exit 1 ;;
+    1) echo "${list[0]}"; return ;;
+  esac
+  echo "Несколько Ethernet с линком (${list[*]}), слушаю, где отвечает точка…" >&2
+  for n in "${list[@]}"; do
+    hears_ap "$n" && found+=("$n")
+  done
+  if (( ${#found[@]} == 1 )); then
+    echo "${found[0]}"
+    return
+  fi
+  echo "Не удалось однозначно найти точку среди: ${list[*]}." >&2
+  echo "Задайте интерфейс: LARP_IF=<имя> larp-net up" >&2
+  exit 1
+}
+
+# Для up: явный LARP_IF, иначе уже включённая сеть, иначе поиск точки.
+# Для остальных команд: явный LARP_IF, включённая сеть или последний интерфейс профиля.
+resolve_iface() {
+  IFACE=${LARP_IF:-$(active_iface)}
+  if [[ -z $IFACE && $1 == up ]]; then
+    IFACE=$(detect_iface)
+  fi
+  IFACE=${IFACE:-$(profile_iface)}
+}
+
+leases_file() { echo "/var/lib/NetworkManager/dnsmasq-$IFACE.leases"; }
 
 # Docker ставит политику FORWARD DROP; без этих правил интернет в сеть не пройдёт.
-FW_RULES=(
-  "-i $IFACE -j ACCEPT"
-  "-o $IFACE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
-)
+fw_rules() {
+  FW_RULES=(
+    "-i $IFACE -j ACCEPT"
+    "-o $IFACE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+  )
+}
 
 ensure_profile() {
   if ! nmcli -t -f NAME con show | grep -qx "$CON"; then
@@ -50,6 +123,7 @@ EOF
 fw_add() {
   iptables_has_docker_user || return 0
   local r
+  fw_rules
   for r in "${FW_RULES[@]}"; do
     # shellcheck disable=SC2086
     sudo iptables -C DOCKER-USER $r 2>/dev/null || sudo iptables -I DOCKER-USER $r
@@ -57,8 +131,10 @@ fw_add() {
 }
 
 fw_del() {
+  [[ -n $IFACE ]] || return 0
   iptables_has_docker_user || return 0
   local r
+  fw_rules
   for r in "${FW_RULES[@]}"; do
     # shellcheck disable=SC2086
     while sudo iptables -C DOCKER-USER $r 2>/dev/null; do sudo iptables -D DOCKER-USER $r; done
@@ -68,6 +144,12 @@ fw_del() {
 iptables_has_docker_user() { sudo iptables -n -L DOCKER-USER >/dev/null 2>&1; }
 
 cmd_up() {
+  # Точку переключили на другой интерфейс: убрать правила транзита со старого.
+  local old
+  old=$(profile_iface)
+  if [[ -n $old && $old != "$IFACE" ]]; then
+    IFACE=$old fw_del
+  fi
   ensure_profile
   sudo nmcli con up "$CON" >/dev/null
   # С включённым EEE (Energy Efficient Ethernet) карта e1000e теряет пакеты
@@ -89,15 +171,19 @@ cmd_down() {
 }
 
 cmd_status() {
-  if nmcli -t -f NAME con show --active | grep -qx "$CON"; then
+  if [[ -n $(active_iface) ]]; then
     echo "larp_net: включена ($IFACE, $(ip -br -4 addr show "$IFACE" | awk '{print $3}'))"
   else
-    echo "larp_net: выключена"
+    echo "larp_net: выключена${IFACE:+ (последний интерфейс: $IFACE)}"
+    echo "Кандидаты для точки: $(candidates | tr '\n' ' ')"
+    return 0
   fi
   # Каталог NetworkManager закрыт для пользователя, поэтому проверка через sudo.
-  if sudo test -s "$LEASES"; then
+  local leases
+  leases=$(leases_file)
+  if sudo test -s "$leases"; then
     echo "Выданные адреса:"
-    sudo awk '{printf "  %-15s %s  %s\n", $3, $2, $4}' "$LEASES"
+    sudo awk '{printf "  %-15s %s  %s\n", $3, $2, $4}' "$leases"
   fi
   local hangs
   hangs=$(journalctl -k --since -2min --no-pager 2>/dev/null | grep -c "$IFACE: Detected Hardware Unit Hang" || true)
@@ -108,6 +194,7 @@ cmd_status() {
 
 cmd_reset() {
   local driver
+  [[ -n $IFACE ]] || { echo "larp_net ещё не включалась — сначала larp-net up" >&2; exit 1; }
   driver=$(ethtool -i "$IFACE" 2>/dev/null | awk '/^driver:/{print $2}')
   [[ -n $driver ]] || { echo "Не удалось определить драйвер $IFACE" >&2; exit 1; }
   sudo modprobe -r "$driver"
@@ -121,10 +208,48 @@ cmd_reset() {
   cmd_up
 }
 
+carrier() { cat "/sys/class/net/$IFACE/carrier" 2>/dev/null || echo 0; }
+driver_of() { ethtool -i "$IFACE" 2>/dev/null | awk '/^driver:/{print $2}'; }
+
+# Карта Intel I219 (e1000e) после пропадания линка (переподключили кабель, перезагрузилась
+# точка) теряет до 100% пакетов, а счётчики ошибок при этом нулевые. Лечит только перезагрузка
+# драйвера, поэтому watch делает её сам, когда вернувшийся линк продержится LARP_STABLE секунд
+# (точка при загрузке роняет линк несколько раз подряд). Для других карт только включает
+# larp_net обратно: NetworkManager выключает её при пропадании линка.
+cmd_watch() {
+  [[ -n $IFACE ]] || { echo "larp_net ещё не включалась — сначала larp-net up" >&2; exit 1; }
+  local stable=${LARP_STABLE:-10} grace=15 was_down=0 up_since=0 quiet_until=0 now
+  echo "Слежу за линком на $IFACE ($(driver_of)). Выход — Ctrl+C"
+  while true; do
+    now=$(date +%s)
+    if (( now < quiet_until )); then
+      # Сразу после сброса драйвер сам роняет и поднимает линк — это не повод сбрасывать снова.
+      :
+    elif [[ $(carrier) != 1 ]]; then
+      (( was_down )) || echo "$(date +%T) линк пропал"
+      was_down=1 up_since=0
+    elif (( was_down )); then
+      if (( up_since == 0 )); then
+        up_since=$now
+        echo "$(date +%T) линк появился, жду ${stable} с"
+      elif (( now - up_since >= stable )); then
+        if [[ $(driver_of) == e1000e ]]; then
+          echo "$(date +%T) сбрасываю карту $IFACE"
+          (cmd_reset) || echo "$(date +%T) сброс не удался" >&2
+        else
+          (cmd_up) || echo "$(date +%T) larp_net не включилась" >&2
+        fi
+        was_down=0 up_since=0 quiet_until=$(($(date +%s) + grace))
+      fi
+    elif [[ -z $(active_iface) ]]; then
+      echo "$(date +%T) larp_net выключена — включаю"
+      (cmd_up) || echo "$(date +%T) larp_net не включилась" >&2
+    fi
+    sleep 1
+  done
+}
+
 case ${1:-} in
-  up) cmd_up ;;
-  down) cmd_down ;;
-  status) cmd_status ;;
-  reset) cmd_reset ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  up | down | status | reset | watch) resolve_iface "$1"; "cmd_$1" ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1 ;;
 esac
