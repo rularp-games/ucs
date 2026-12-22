@@ -1,0 +1,9 @@
+.git
+.venv
+docker/.env
+**/__pycache__
+**/node_modules
+**/db.sqlite3*
+front/dist
+*.tar.gz
+*.dump
