@@ -1,0 +1,66 @@
+name: ucs
+
+x-app: &app
+  image: ucs-app:local
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+    target: app
+  restart: unless-stopped
+  environment:
+    UCS_SECRET_KEY: ${UCS_SECRET_KEY:?задайте в docker/.env}
+    UCS_DB_PASSWORD: ${UCS_DB_PASSWORD:?задайте в docker/.env}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ucs
+      POSTGRES_DB: ucs
+      POSTGRES_PASSWORD: ${UCS_DB_PASSWORD:?задайте в docker/.env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ucs"]
+      interval: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  ucs:
+    <<: *app
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9100), 2)"]
+      interval: 5s
+      retries: 24
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "ucs", "worker", "-l", "info", "--concurrency", "2"]
+    depends_on:
+      redis:
+        condition: service_started
+      ucs:
+        condition: service_healthy
+
+  web:
+    image: ucs-web:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: web
+    restart: unless-stopped
+    ports:
+      - "${UCS_PORT:-8000}:80"
+    depends_on:
+      ucs:
+        condition: service_healthy
+
+volumes:
+  db:
