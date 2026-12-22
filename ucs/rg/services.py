@@ -630,7 +630,17 @@ def board_time(ticks) -> str:
     return f'Т+{ticks // 3600}:{ticks // 60 % 60:02d}:{ticks % 60:02d}'
 
 
+def _lock_game(game: Game) -> None:
+    """Очередь на запись в игру до конца транзакции: проверка и создание строки идут без соседей.
+
+    Вызывается первым запросом внутри `transaction.atomic()`. Пустой UPDATE, а не `select_for_update`:
+    он блокирует и в PostgreSQL, и в SQLite, где `select_for_update` ничего не делает.
+    """
+    Game.objects.filter(pk=game.pk).update(version=F('version'))
+
+
 def _next_number(model, game: Game, station: str) -> int:
+    """Следующий номер бланка. Только под `_lock_game`, иначе два бланка получат один номер."""
     return (model.objects.filter(game=game, station=station).order_by('-number').values_list('number', flat=True)
             .first() or 0) + 1
 
@@ -706,6 +716,7 @@ def create_report(game: Game, station: str, kind: str, key: str, conclusion: str
     except science.ScienceError as exc:
         raise ActionError(str(exc)) from exc
     with transaction.atomic():
+        _lock_game(game)
         if replaces:
             old = _report(game, replaces, station=station)
             if not Report.objects.filter(pk=old.pk, status='queued').update(status='withdrawn'):
@@ -797,8 +808,10 @@ def analyze(game: Game, station: str, sample: str, counts: dict, shape: str) -> 
         log(game, 'science', f'{name}, спектрометр: образец №{sample} не зарегистрирован')
         raise ActionError(f'Образец №{sample} не зарегистрирован: проверьте бирку')
     matched = science.counts_match(spectro, sample, clean)
-    a = Analysis.objects.create(game=game, station=station, sample=sample, counts=clean, shape=shape,
-                                matched=matched, tick=_tick(game), number=_next_number(Analysis, game, station))
+    with transaction.atomic():
+        _lock_game(game)
+        a = Analysis.objects.create(game=game, station=station, sample=sample, counts=clean, shape=shape,
+                                    matched=matched, tick=_tick(game), number=_next_number(Analysis, game, station))
     log(game, 'science', f'{name}, спектрометр: {analysis_no(sci, station, a.number)}, образец №{sample}, '
                          f'{spectro.shape(shape).title.lower()} — ' + ('спектр сошёлся' if matched else 'спектр не сошёлся'))
     return _reading(game, a, sci)
@@ -898,6 +911,7 @@ def session_open(game: Game, station: str, target: str, rng: random.Random | Non
     except science.ScienceError as exc:
         raise ActionError(str(exc)) from exc
     with transaction.atomic():
+        _lock_game(game)
         if _active_session(game):
             raise ActionError('Сеанс уже идёт')
         Session.objects.create(game=game, status=data['status'], data=data)
