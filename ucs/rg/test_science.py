@@ -6,7 +6,9 @@ from unittest import mock
 
 import yaml
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import Client, SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from . import engine, loader, science, services
@@ -434,6 +436,25 @@ class ScienceServiceTests(TestCase):
         self.assertEqual(services.master_science(self.game_now())['sessions']['done'], 1)
         # следующий сеанс можно открыть
         services.session_open(self.game, 'laurasia', 'density', random.Random(5))
+
+    def test_rows_are_created_under_game_lock(self):
+        """Проверка и вставка идут под блокировкой игры: первый запрос транзакции — UPDATE строки игры."""
+        sample = next(iter(SCI.spectrometer.samples))
+        shape = SCI.spectrometer.shapes[0].key
+        actions = {
+            'rg_session': lambda: services.session_open(self.game, 'gondwana', 'density'),
+            'rg_analysis': lambda: services.analyze(self.game, 'gondwana', sample, {}, shape),
+            'rg_report': lambda: services.create_report(self.game, 'gondwana', 'seismic', 'G55B36', 'danger', None,
+                                                        'Командир'),
+        }
+        for table, action in actions.items():
+            with self.subTest(table=table):
+                with CaptureQueriesContext(connection) as ctx:
+                    action()
+                sql = [q['sql'] for q in ctx.captured_queries]
+                insert = next(i for i, q in enumerate(sql) if q.startswith(f'INSERT INTO "{table}"'))
+                begin = max(i for i, q in enumerate(sql[:insert]) if q.startswith('SAVEPOINT'))
+                self.assertTrue(sql[begin + 1].startswith('UPDATE "rg_game"'), sql[begin + 1])
 
     def test_session_open_loses_race(self):
         """Соседи открыли сеанс, пока эта станция ждала блокировку: второго активного сеанса нет."""
