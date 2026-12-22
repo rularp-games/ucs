@@ -139,6 +139,19 @@ SPECTACULAR_SETTINGS = {
     'SERVE_INCLUDE_SCHEMA': False,
 }
 
+# Стандартный console-обработчик Django молчит при DEBUG=False: без этой
+# настройки traceback ошибок 500 не попадает в журнал контейнера.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler'},
+    },
+    'loggers': {
+        'django': {'handlers': ['console'], 'level': 'INFO'},
+    },
+}
+
 # Celery Configuration
 from ucs.private_settings import CELERY_BROKER_URL, CELERY_RESULT_BACKEND
 CELERY_ACCEPT_CONTENT = ['json']
