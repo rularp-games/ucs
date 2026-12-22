@@ -134,7 +134,13 @@ docker compose -f docker/compose.yml exec -T db pg_dump -U ucs -Fc ucs > ucs.dum
 
 ```shell
 docker compose -f docker/compose.yml stop ucs worker
-docker compose -f docker/compose.yml exec -T db pg_restore -U ucs -d ucs --clean --if-exists < ucs.dump
+docker compose -f docker/compose.yml exec -T db pg_restore -U ucs -d ucs --clean --if-exists --single-transaction < ucs.dump
+```
+
+Если ошибок нет, запустите сайт. При ошибке база остаётся прежней, запускать
+тоже можно:
+
+```shell
 docker compose -f docker/compose.yml up -d --wait --no-build --pull never
 ```
 

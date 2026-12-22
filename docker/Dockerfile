@@ -19,7 +19,7 @@ COPY ucs/ ./
 RUN DJANGO_SETTINGS_MODULE=ucs.settings python manage.py collectstatic --noinput
 ENV DJANGO_SETTINGS_MODULE=ucs.settings_docker
 USER ucs
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec uwsgi --master --processes 8 --socket :9100 --module ucs.wsgi:application --harakiri 60 --die-on-term --need-app"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec uwsgi --master --processes 1 --socket :9100 --module ucs.wsgi:application --harakiri 60 --die-on-term --need-app"]
 
 FROM nginx:1.28-alpine AS web
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
