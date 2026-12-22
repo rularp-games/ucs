@@ -2,6 +2,7 @@ import dataclasses
 import json
 import random
 import re
+from unittest import mock
 
 import yaml
 from django.contrib.auth import get_user_model
@@ -433,6 +434,16 @@ class ScienceServiceTests(TestCase):
         self.assertEqual(services.master_science(self.game_now())['sessions']['done'], 1)
         # следующий сеанс можно открыть
         services.session_open(self.game, 'laurasia', 'density', random.Random(5))
+
+    def test_session_open_loses_race(self):
+        """Соседи открыли сеанс, пока эта станция ждала блокировку: второго активного сеанса нет."""
+        def rival(game):
+            Session.objects.create(game=game, status='waiting', data={'opener': 'laurasia'})
+
+        with mock.patch.object(services, '_lock_game', side_effect=rival):
+            with self.assertRaises(services.ActionError):
+                services.session_open(self.game, 'gondwana', 'density')
+        self.assertFalse(Session.objects.filter(game=self.game, data__opener='gondwana').exists())
 
     def test_session_expires_by_radar_steps(self):
         services.session_open(self.game, 'gondwana', 'density')
