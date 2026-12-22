@@ -7,10 +7,8 @@ from .settings import *  # noqa: F401,F403
 SECRET_KEY = os.environ['UCS_SECRET_KEY']
 DEBUG = False
 
-UCS_HOST = os.environ['UCS_HOST']
-UCS_PORT = os.environ.get('UCS_PORT', '8000')
-ALLOWED_HOSTS = [UCS_HOST, 'larp.lan', 'localhost', '127.0.0.1']
-LS_PUBLIC_URL = f'http://{UCS_HOST}:{UCS_PORT}'
+# The server address differs from venue to venue, so any host is accepted.
+ALLOWED_HOSTS = ['*']
 
 DATABASES = {
     'default': {

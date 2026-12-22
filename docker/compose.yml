@@ -10,8 +10,6 @@ x-app: &app
   environment:
     UCS_SECRET_KEY: ${UCS_SECRET_KEY:?задайте в docker/.env}
     UCS_DB_PASSWORD: ${UCS_DB_PASSWORD:?задайте в docker/.env}
-    UCS_HOST: ${UCS_HOST:?задайте в docker/.env}
-    UCS_PORT: ${UCS_PORT:-8000}
 
 services:
   db:
